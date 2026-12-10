@@ -133,10 +133,13 @@ has focus. Save writes the visible plot, including marks.
 ### Scientific notebook
 
 Results opens into an offline Milkdown document with a document bar, centered
-writing canvas, and collapsed outline rail. The document bar owns New, Open,
-Save, Save As, and insertion of the latest completed waterfall. The outline's
-own rail controls its expansion; heading and figure navigation scrolls without
-changing the writing caret or figure selection. Milkdown's native sticky
+writing canvas, and collapsed outline rail. The document bar shows the document
+name and save state (saved, unsaved, saving, failed) and owns New, Open, Save
+and Save As. An empty document offers to write, insert the latest completed
+waterfall, or add an image; the slash menu's Scientific group inserts the latest
+waterfall at the caret once writing has begun. The outline's own rail controls
+its expansion; heading and figure navigation scrolls without changing the
+writing caret or figure selection. Milkdown's native sticky
 formatting bar exposes headings, marks, lists, links, and content insertion;
 Markdown shortcuts, slash commands, and block handles remain available.
 
@@ -146,9 +149,10 @@ opening a separate plot explorer. Progress, cancellation and actionable
 failures appear contextually above the document; stale figures carry their own
 Update action.
 Partial or cancelled results retain their source errors and processing snapshot.
-The SciView insertion action also places the latest completed waterfall at the
-writing caret, preserving surrounding text and leaving a paragraph after the
-figure. Only block drag handles initiate reordering; plot gestures, sliders,
+Every insertion, including results handed over from Reduction and Transform,
+lands at the writing caret or after the selected figure, preserving surrounding
+text and leaving a paragraph after the figure; an empty block at the caret is
+replaced rather than split. Only block drag handles initiate reordering; plot gestures, sliders,
 annotations, and editable text cannot drag a figure. Curves render inline from the
 saved scientific arrays; hovering reports source coordinates and intensity,
 and clicking a curve reveals its measurement-specific controls inside the

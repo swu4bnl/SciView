@@ -623,8 +623,8 @@ def test_selected_images_to_waterfall_preserves_context_and_updates_from_setting
         assert results.workspace.currentWidget() is results.notebook_workspace
         assert read_editor_value(
             results.notebook.page,
-            "document.querySelector('#app-name').textContent",
-        ) == "SciView Notebook"
+            "document.querySelector('#document-name').textContent",
+        ) == "Untitled notebook"
         QTest.qWait(100)
         editor_target = results.notebook.view.focusProxy() or results.notebook.view
         results.notebook.page.runJavaScript(
@@ -639,7 +639,19 @@ def test_selected_images_to_waterfall_preserves_context_and_updates_from_setting
             "document.querySelector('.milkdown-top-bar [data-format-command=\"bold\"]').closest('button').dispatchEvent("
             "new PointerEvent('pointerdown', {bubbles: true, cancelable: true}))",
         )
-        results.notebook.insert_latest_requested.emit()
+        QTest.keyClick(editor_target, Qt.Key.Key_Return)
+        QTest.keyClicks(editor_target, "/water")
+        wait_until(lambda: read_editor_value(
+            results.notebook.page,
+            "document.querySelector('.milkdown-slash-menu[data-show=\"true\"]') !== null "
+            "&& Array.from(document.querySelectorAll('.milkdown-slash-menu li span'))"
+            ".some(item => item.textContent === 'Waterfall plot')",
+        ))
+        results.notebook.page.runJavaScript(
+            "Array.from(document.querySelectorAll('.milkdown-slash-menu li'))"
+            ".find(item => item.textContent.includes('Waterfall plot'))"
+            ".dispatchEvent(new PointerEvent('pointerup', {bubbles: true, cancelable: true}))",
+        )
         wait_until(lambda: read_editor_value(
             results.notebook.page,
             "document.querySelectorAll('.plot-card').length === 2",
@@ -650,6 +662,7 @@ def test_selected_images_to_waterfall_preserves_context_and_updates_from_setting
         QTest.keyClicks(editor_target, "Interpretation continues.")
         wait_until(lambda: "Interpretation continues" in results.notebook.document.markdown)
         inserted_markdown = results.notebook.snapshot_markdown()
+        assert "/water" not in inserted_markdown
         assert inserted_markdown.index("Peak shifts") < inserted_markdown.index(
             f"sciview:{second_key}"
         ) < inserted_markdown.index("Interpretation continues")
@@ -1066,9 +1079,15 @@ def test_selected_images_to_waterfall_preserves_context_and_updates_from_setting
         notebook_path = tmp_path / "findings.md"
         import sciview.interfaces.stable_qt.widgets.notebook_editor as notebook_editor
         monkeypatch.setattr(notebook_editor, "choose_path", lambda *_args, **_kwargs: (str(notebook_path), ""))
+        wait_until(lambda: read_editor_value(
+            results.notebook.page, "document.querySelector('#save-state').textContent",
+        ) == "Unsaved changes")
         results.notebook.page.runJavaScript("document.querySelector('#save-button').click()")
         wait_until(lambda: results.notebook.document.path == notebook_path.resolve())
         assert not results.notebook.dirty
+        wait_until(lambda: read_editor_value(
+            results.notebook.page, "document.querySelector('#save-state').textContent",
+        ) == "Saved")
         assert results._plot_state() == results.notebook.document.objects[key].state
         original_calls = len(calls)
         from PyQt6.QtWidgets import QMessageBox

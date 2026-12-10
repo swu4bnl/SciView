@@ -21,7 +21,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
   border-bottom: 1px solid var(--border);
   background: var(--window);
 }
-.brand, .document-actions { display: flex; min-width: 0; align-items: center; gap: .75rem; }
+.document-identity, .document-actions { display: flex; min-width: 0; align-items: center; gap: .75rem; }
 .brand-mark {
   display: grid;
   width: 2.1rem;
@@ -32,11 +32,12 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
   color: var(--accent_on, white);
   font-weight: 700;
 }
-.brand-name { font-size: .79rem; font-weight: 650; letter-spacing: .015em; }
-.document-name { max-width: 25rem; overflow: hidden; color: var(--muted); font-size: .85rem; text-overflow: ellipsis; white-space: nowrap; }
+.document-name { max-width: 25rem; overflow: hidden; font-size: .9rem; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
 .document-actions { justify-content: flex-end; }
-.save-state { color: var(--muted); font-size: .78rem; white-space: nowrap; }
-.app-bar button, .file-menu summary {
+.save-state { min-height: 1rem; color: var(--muted); font-size: .72rem; white-space: nowrap; }
+.save-state[data-state="failed"] { font-weight: 650; }
+.save-state[data-state="saving"] { font-style: italic; }
+.app-bar button {
   min-height: 2.15rem;
   padding: .42rem .72rem;
   border: 1px solid transparent;
@@ -46,37 +47,15 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
   font-size: .82rem;
   font-weight: 550;
 }
-.app-bar button:hover, .file-menu summary:hover { background: var(--control_hover); }
-.app-bar .primary-button {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--accent_on, white);
-}
-.app-bar .primary-button:hover { filter: brightness(.96); }
+.app-bar button:hover { background: var(--control_hover); }
 .app-bar .save-button { border-color: var(--border); background: var(--window); }
 .ui-icon { display: block; width: 1.15rem; height: 1.15rem; flex: none; }
 .brand-mark .ui-icon { width: 1.3rem; height: 1.3rem; }
-.app-bar .icon-button, .file-menu summary.icon-button { display: grid; place-items: center; width: 2.15rem; padding: 0; }
+.app-bar .icon-button { display: grid; place-items: center; width: 2.15rem; padding: 0; }
+.file-actions { display: flex; align-items: center; gap: .2rem; }
 .plot-tools .icon-button, .plot-navigation .icon-button { display: grid; place-items: center; width: 1.9rem; height: 1.9rem; padding: 0; }
 .plot-navigation .icon-button { width: 1.75rem; height: 1.75rem; }
 .plot-navigation .ui-icon { width: 1rem; height: 1rem; }
-.file-menu { position: relative; }
-.file-menu summary { list-style: none; border: 1px solid var(--border); }
-.file-menu summary::-webkit-details-marker { display: none; }
-.file-menu-items {
-  position: absolute;
-  top: calc(100% + .35rem);
-  right: 0;
-  display: grid;
-  min-width: 11rem;
-  padding: .3rem;
-  border: 1px solid var(--border);
-  border-radius: .55rem;
-  background: var(--window);
-  box-shadow: 0 .65rem 2rem rgb(0 0 0 / .15);
-}
-.file-menu-items button { text-align: left; }
-.file-menu-items button:hover { background: var(--control_hover); }
 .work-area { --outline-width: 2.75rem; display: grid; min-height: 0; grid-template-columns: var(--outline-width) minmax(0, 1fr); background: var(--base); }
 .work-area.outline-visible { --outline-width: 13rem; }
 .figure-settings { min-width: 0; align-self: start; padding: .7rem; border: 1px solid var(--border); border-radius: .5rem; background: var(--window); user-select: text; white-space: normal; }
@@ -132,7 +111,11 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
 #outline { display: grid; gap: .2rem; }
 .outline-empty { color: var(--muted); font-size: .78rem; padding-inline: .3rem; }
 .outline-entry {
+  display: flex;
   width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: .4rem;
   overflow: hidden;
   padding: .43rem .55rem;
   border: 0;
@@ -142,15 +125,52 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
   font: inherit;
   font-size: .82rem;
   text-align: left;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
+.outline-entry > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .outline-entry:hover, .outline-entry:focus-visible { background: var(--control_hover); }
-.outline-entry[data-object-id]::before { content: "▱"; margin-right: .45rem; color: var(--accent); }
+.outline-figure-icon { width: .9rem; height: .9rem; color: var(--accent); }
 .outline-level-2 { padding-left: 1.2rem; }
 .outline-level-3 { padding-left: 1.8rem; }
 .outline-level-4, .outline-level-5, .outline-level-6 { padding-left: 2.3rem; }
-#editor { min-width: 0; min-height: 0; overflow: auto; scroll-behavior: smooth; }
+#editor {
+  --document-width: min(100% - 1.5rem, 68rem);
+  --document-inline-start: 4.5rem;
+  --document-inline-end: clamp(1.25rem, 4vw, 3.5rem);
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  scroll-behavior: smooth;
+}
+.empty-state {
+  width: var(--document-width);
+  margin: 0 auto 3rem;
+  padding: 0 var(--document-inline-end) 0 var(--document-inline-start);
+}
+.empty-state-intro { max-width: 34rem; margin: 0 0 1rem; color: var(--muted); font-size: .88rem; line-height: 1.5; }
+.empty-state-actions { display: flex; flex-wrap: wrap; gap: .55rem; }
+.empty-state-actions button {
+  display: flex;
+  flex: 1 1 11rem;
+  max-width: 14rem;
+  min-height: 4rem;
+  align-items: center;
+  gap: .65rem;
+  padding: .7rem .75rem;
+  border: 1px solid var(--border);
+  border-radius: .5rem;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+.empty-state-actions button:not(:disabled):hover, .empty-state-actions button:focus-visible { background: var(--control_hover); }
+.empty-state-actions button:disabled { cursor: default; }
+.empty-state-actions button:disabled .empty-action-icon { color: var(--muted); }
+.empty-action-icon { display: grid; width: 1.8rem; height: 1.8rem; place-items: center; color: var(--accent); flex: none; }
+.empty-action-icon .ui-icon { width: 1.25rem; height: 1.25rem; }
+.empty-action-copy { display: grid; min-width: 0; gap: .16rem; }
+.empty-action-copy strong { font-size: .82rem; font-weight: 600; }
+.empty-action-copy small { color: var(--muted); font-size: .72rem; line-height: 1.35; }
 .milkdown {
   --crepe-color-background: var(--base);
   --crepe-color-on-background: var(--text);
@@ -170,14 +190,17 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
   --crepe-color-inline-area: var(--window);
   --crepe-font-title: var(--font-family);
   --crepe-font-default: var(--font-family);
-  width: min(100% - 2.5rem, 66rem);
-  margin: 1.25rem auto 3rem;
-  border: 1px solid var(--border);
-  border-radius: .6rem;
+  width: var(--document-width);
+  margin: 0 auto 3rem;
   background: var(--base);
 }
-.milkdown.has-expanded-figure { width: calc(100% - 2rem); }
-.milkdown .ProseMirror { padding: 1.75rem clamp(1.25rem, 4vw, 3.5rem) 3rem; font: var(--font); }
+.milkdown.has-expanded-figure { width: calc(100% - 1rem); }
+.milkdown .ProseMirror {
+  padding: 1.75rem var(--document-inline-end) 3rem var(--document-inline-start);
+  font: var(--font);
+}
+.milkdown.is-empty { margin-bottom: 0; }
+.milkdown.is-empty .ProseMirror { min-height: 0; padding-bottom: 1rem; }
 @supports not (color: color-mix(in srgb, black, white)) {
   .milkdown .milkdown-table-block th, .milkdown .milkdown-table-block td { border: 1px solid var(--border); }
   .milkdown .milkdown-slash-menu .tab-group { border-bottom: 1px solid var(--border); }
@@ -211,7 +234,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
 .milkdown .milkdown-list-item-block li .label-wrapper .label { height: auto; padding: 0; line-height: 1.6; }
 .ProseMirror code { background: var(--control_bg); }
 .ProseMirror blockquote { border-left: .2em solid var(--accent); margin-left: 0; padding-left: 1em; }
-.milkdown .milkdown-top-bar { border-bottom: 1px solid var(--border); border-radius: .6rem .6rem 0 0; }
+.milkdown .milkdown-top-bar { border-bottom: 1px solid var(--border); border-radius: 0; }
 .milkdown .milkdown-top-bar .top-bar-item { margin: .15rem; }
 .milkdown .milkdown-top-bar .top-bar-divider { margin-inline: .35rem; background: var(--border); }
 .milkdown .milkdown-top-bar .top-bar-item [data-format-command] { display: flex; }
@@ -376,14 +399,16 @@ input.figure-editable:focus { border-color: var(--accent); background: var(--bas
 #error[hidden] { display: none; }
 @media (max-width: 760px) {
   .app-bar { min-height: 58px; gap: .5rem; padding-inline: .75rem; }
-  .brand { gap: .45rem; }
-  .brand-name { display: none; }
+  .document-identity { gap: .45rem; }
   .document-name { max-width: 9rem; }
   .document-actions { gap: .25rem; }
-  .save-state { display: none; }
+  .file-actions { gap: .1rem; }
+  .empty-state-actions { display: grid; grid-template-columns: 1fr; }
+  .empty-state-actions button { max-width: none; }
   .work-area.outline-visible { --outline-width: 10rem; }
-  .milkdown { width: calc(100% - 1rem); margin-block: .5rem 2rem; border-radius: .5rem; }
-  .milkdown .ProseMirror { padding: 1.6rem 1.2rem 3rem; }
+  #editor { --document-width: calc(100% - .5rem); --document-inline-end: 1.2rem; }
+  .milkdown { margin-block: 0 2rem; }
+  .milkdown .ProseMirror { padding-block: 1.6rem 3rem; }
   .plot-tools { visibility: visible; }
   .plot-count { display: none; }
 }
@@ -392,7 +417,7 @@ input.figure-editable:focus { border-color: var(--accent); background: var(--bas
 }
 @media print {
   html, body { height: auto; overflow: visible; background: white; color: black; }
-  .app-bar, .outline-rail, .figure-settings, .milkdown-toolbar, .milkdown-slash-menu,
+  .app-bar, .outline-rail, .figure-settings, .empty-state, .milkdown-toolbar, .milkdown-slash-menu,
   .milkdown-top-bar, .plot-tools, .plot-resize, .figure-context-tools, .axis-label-editor,
   .plot-navigation, .plot-readout, .figure-edit-hint { display: none !important; }
   input.figure-editable { border-color: transparent !important; background: transparent !important; }

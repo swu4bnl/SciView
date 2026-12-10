@@ -34,9 +34,12 @@ from sciview.settings.viewer_config import SUPPORTED_IMAGE_SCALES, colormap_lut
 EDITOR_ROOT = Path(__file__).resolve().parents[1] / "notebook" / "dist"
 EDITOR_STRINGS = (
     "preview_failed", "image_failed", "resize",
-    "placeholder", "plot_block", "outline", "untitled_heading",
-    "app_name", "outline_heading", "insert_result", "file_menu",
-    "new", "open", "save_as", "save", "saved_state", "unsaved",
+    "placeholder", "plot_block", "scientific_group", "outline", "untitled_heading",
+    "outline_heading", "empty_intro", "empty_write", "empty_write_detail",
+    "empty_insert_result", "empty_plot_detail", "empty_plot_unavailable",
+    "empty_add_image", "empty_add_image_detail",
+    "new", "open", "save_as", "save", "saved_state", "unsaved_state", "saving_state",
+    "save_failed_state",
     "curve_controls", "figure_controls", "display_settings", "appearance", "separation",
     "palette", "curves", "line_style", "line_width", "display_gain",
     "color", "use_palette", "close_inspector", "solid", "dash",
@@ -419,6 +422,10 @@ class NotebookEditor(QWidget):
                 f"sciview.setDocumentTitle({json.dumps(name)}, {str(self.dirty).lower()})",
             )
 
+    def _set_save_state(self, state: str):
+        if self.editor_ready:
+            self.page.runJavaScript(f"sciview.setSaveState({json.dumps(state)})")
+
     def _curve_presentation(self, plot: CurveFigure) -> dict:
         default_width = resolve_plot_style(self.parent_app).line_width
         return {
@@ -619,7 +626,8 @@ class NotebookEditor(QWidget):
         path = self.document.path
         if save_as or path is None:
             name, _ = choose_path(
-                self, tr("notebook.save"), mode="save", default_name="notebook.md",
+                self, tr("notebook.save"), mode="save",
+                default_name=path.name if path is not None else "notebook.md",
                 file_filter=tr("notebook.markdown_filter"),
             )
             if not name:
@@ -630,11 +638,13 @@ class NotebookEditor(QWidget):
         try:
             if self.prepare_save is not None and not self.prepare_save():
                 return False
+            self._set_save_state("saving")
             self.snapshot_markdown()
             for key in self.document.objects:
                 self._render_preview(key)
             save_notebook(self.document, path)
         except Exception as exc:
+            self._set_save_state("failed")
             self._error(str(exc))
             return False
         self.dirty = False

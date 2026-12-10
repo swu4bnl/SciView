@@ -1,12 +1,14 @@
 import 'core-js/actual/array/at';
 import { Crepe } from '@milkdown/crepe';
-import { editorViewCtx, serializerCtx } from '@milkdown/kit/core';
-import { imageSchema } from '@milkdown/kit/preset/commonmark';
+import { commandsCtx, editorViewCtx, serializerCtx } from '@milkdown/kit/core';
+import {
+  addBlockTypeCommand, clearTextInCurrentBlockCommand, imageSchema,
+} from '@milkdown/kit/preset/commonmark';
 import { imageBlockSchema, imageBlockView } from '@milkdown/kit/component/image-block';
 import { inlineImageView } from '@milkdown/kit/component/image-inline';
 import { listenerCtx } from '@milkdown/kit/plugin/listener';
 import { $view, getMarkdown, replaceAll } from '@milkdown/kit/utils';
-import { NodeSelection, TextSelection } from '@milkdown/kit/prose/state';
+import { NodeSelection, Selection, TextSelection } from '@milkdown/kit/prose/state';
 import { Fragment } from '@milkdown/kit/prose/model';
 import '@milkdown/crepe/theme/common/style.css';
 import '@milkdown/crepe/theme/classic.css';
@@ -17,9 +19,11 @@ let editor, bridge, strings, colormaps = [], scales = [], suppress = false;
 let objects = {};
 const cards = new Map();
 const expandedFigures = new Map();
+let outlineSignature = null;
 let settingsFigureId = null;
 const settingsPanel = document.getElementById('figure-settings');
 const settingsBody = document.getElementById('figure-settings-body');
+const emptyState = document.getElementById('empty-state');
 const outline = document.getElementById('outline');
 const outlineRail = document.getElementById('outline-rail');
 const svgNamespace = 'http://www.w3.org/2000/svg';
@@ -49,8 +53,13 @@ function svgElement(name, attributes = {}, text = null) {
 // Stroke icons in the same 24px outline style as SciView's Qt toolbar assets.
 const iconPaths = {
   notebook: ['M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z', 'M8 3v18', 'M11 8h5', 'M11 16l2-2.5 1.5 1.5 1.5-3'],
-  file: ['M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z', 'M10 13h6', 'M13 10l3 3-3 3'],
+  note: ['M5 3h14v18H5z', 'M8 7h8', 'M8 11h8', 'M8 15h5'],
+  plot: ['M3 3v18h18', 'M6 16l4-6 4 3 4-7'],
+  image: ['M4 4h16v16H4z', 'M4 16l5-5 4 4 2-2 5 5', 'M15.5 8.5a1.5 1.5 0 1 0 0 .01'],
+  new_file: ['M5 3h9l5 5v13H5z', 'M14 3v6h5', 'M9 14h6', 'M12 11v6'],
+  open_file: ['M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'],
   save: ['M3 19V5a2 2 0 0 1 2-2h11.17a2 2 0 0 1 1.42.59l2.83 2.82A2 2 0 0 1 21 7.83V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z', 'M8 3v6h8V3', 'M6 21v-8h12v8'],
+  save_as: ['M4 4h11l4 4v7', 'M15 4v5h4', 'M4 4v16h7', 'M14 14h6', 'M17 11v6'],
   expand: ['M9 4H4v5', 'M4 4l6 6', 'M15 20h5v-5', 'M20 20l-6-6'],
   collapse: ['M4 10h6V4', 'M10 10L4 4', 'M20 14h-6v6', 'M14 14l6 6'],
   settings: ['M4 6h9', 'M17 6h3', 'M15 4v4', 'M4 12h3', 'M11 12h9', 'M9 10v4', 'M4 18h11', 'M19 18h1', 'M17 16v4'],
@@ -78,6 +87,15 @@ function setIcon(control, name, label) {
   control.title = label;
   control.setAttribute('aria-label', label);
 }
+
+function configureEmptyAction(name, icon, title, detail) {
+  const action = emptyState.querySelector(`[data-empty-action="${name}"]`);
+  action.querySelector('.empty-action-icon').replaceChildren(iconElement(icon));
+  action.querySelector('strong').textContent = title;
+  action.querySelector('small').textContent = detail;
+  action.setAttribute('aria-label', `${title}. ${detail}`);
+}
+
 function niceStep(range, target = 5) {
   const raw = range / target;
   if (!Number.isFinite(raw) || raw <= 0) return 1;
@@ -1603,9 +1621,17 @@ function renderOutline(entries) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = `outline-entry outline-level-${Math.min(6, Math.max(1, entry.level))}`;
-    button.textContent = entry.label || strings.untitled_heading;
+    const label = document.createElement('span');
+    label.textContent = entry.label || strings.untitled_heading;
+    button.title = label.textContent;
     button.addEventListener('mousedown', event => event.preventDefault());
-    if (entry.objectId) button.dataset.objectId = entry.objectId;
+    if (entry.objectId) {
+      button.dataset.objectId = entry.objectId;
+      const icon = iconElement(entry.kind === 'image' ? 'image' : 'plot');
+      icon.classList.add('outline-figure-icon');
+      button.append(icon);
+    }
+    button.append(label);
     button.addEventListener('click', () => navigate(entry.position));
     outline.append(button);
   }
@@ -1624,9 +1650,13 @@ function updateOutline() {
         level: 1,
         label: objects[id]?.title || id,
         objectId: id,
+        kind: objects[id]?.kind,
       });
     }
   });
+  const signature = JSON.stringify(entries);
+  if (signature === outlineSignature) return;
+  outlineSignature = signature;
   renderOutline(entries);
 }
 
@@ -1650,23 +1680,29 @@ function insertPlotAtSelection(id) {
       src: `sciview-object:${id}`,
       caption: `sciview:${id}`,
     });
-    const paragraph = view.state.schema.nodes.paragraph;
+    const fragment = Fragment.fromArray([image, view.state.schema.nodes.paragraph.create()]);
     let transaction = view.state.tr;
     let position;
     if (view.state.selection instanceof NodeSelection) {
       position = view.state.selection.to;
-      transaction.insert(position, Fragment.fromArray([image, paragraph.create()]));
+      transaction.insert(position, fragment);
     } else {
       transaction.deleteSelection();
-      position = transaction.selection.from;
+      const resolved = transaction.selection.$from;
       try {
-        transaction.split(position);
-        transaction.insert(position, image);
+        if (resolved.parent.isTextblock && resolved.parent.content.size === 0) {
+          // An empty block (such as the one left after a slash command) becomes the figure.
+          position = resolved.before();
+          transaction.replaceWith(position, resolved.after(), fragment);
+        } else {
+          position = resolved.pos;
+          transaction.split(position).insert(position, image);
+        }
       } catch {
         transaction = view.state.tr.deleteSelection();
-        const resolved = transaction.doc.resolve(transaction.selection.from);
-        position = resolved.depth ? resolved.after(1) : resolved.pos;
-        transaction.insert(position, Fragment.fromArray([image, paragraph.create()]));
+        const fallback = transaction.selection.$from;
+        position = fallback.depth ? fallback.after(1) : fallback.pos;
+        transaction.insert(position, fragment);
       }
     }
     const cursor = Math.min(position + image.nodeSize + 1, transaction.doc.content.size);
@@ -1674,6 +1710,44 @@ function insertPlotAtSelection(id) {
     view.dispatch(transaction.scrollIntoView());
     view.focus();
   });
+}
+
+function updateEmptyState(doc = null) {
+  const current = doc || editor.action(ctx => ctx.get(editorViewCtx).state.doc);
+  const empty = current.childCount === 1
+    && current.firstChild?.type.name === 'paragraph'
+    && current.firstChild.content.size === 0;
+  emptyState.hidden = !empty;
+  document.querySelector('.milkdown')?.classList.toggle('is-empty', empty);
+}
+
+function focusEditor() {
+  editor.action(ctx => {
+    const view = ctx.get(editorViewCtx);
+    view.dispatch(view.state.tr.setSelection(TextSelection.atStart(view.state.doc)));
+    view.focus();
+  });
+}
+
+function insertImageAtSelection() {
+  editor.action(ctx => {
+    const commands = ctx.get(commandsCtx);
+    commands.call(addBlockTypeCommand.key, { nodeType: imageBlockSchema.type(ctx) });
+    ctx.get(editorViewCtx).focus();
+  });
+}
+
+function showSaveState(state) {
+  const labels = {
+    saved: strings.saved_state,
+    unsaved: strings.unsaved_state,
+    saving: strings.saving_state,
+    failed: strings.save_failed_state,
+  };
+  const control = document.getElementById('save-state');
+  control.dataset.state = state;
+  control.textContent = labels[state] || labels.unsaved;
+  document.getElementById('save-button').disabled = state === 'saving';
 }
 
 function flush() {
@@ -1684,11 +1758,15 @@ window.sciview = {
   flush,
   setDocumentTitle(name, dirty) {
     document.getElementById('document-name').textContent = name;
-    document.getElementById('save-state').textContent = dirty ? strings.unsaved : strings.saved_state;
+    showSaveState(dirty ? 'unsaved' : 'saved');
   },
+  setSaveState: showSaveState,
   setLatestAvailable(available) {
-    const button = document.getElementById('insert-result');
-    button.hidden = !available;
+    const action = emptyState.querySelector('[data-empty-action="plot"]');
+    const detail = available ? strings.empty_plot_detail : strings.empty_plot_unavailable;
+    action.disabled = !available;
+    action.querySelector('small').textContent = detail;
+    action.setAttribute('aria-label', `${strings.empty_insert_result}. ${detail}`);
   },
   setStale(id, stale) {
     const object = objects[id];
@@ -1704,7 +1782,15 @@ window.sciview = {
     editor.action(replaceAll(markdown, true));
     suppress = false;
     updateOutline();
-    editor.action(ctx => ctx.get(editorViewCtx).focus());
+    updateEmptyState();
+    editor.action(ctx => {
+      // Start with a text caret: a document that opens with a figure would otherwise keep a
+      // node selection that the Qt side, which resets its selection on load, never hears about.
+      const view = ctx.get(editorViewCtx);
+      const start = Selection.findFrom(view.state.doc.resolve(0), 1, true);
+      if (start) view.dispatch(view.state.tr.setSelection(start));
+      view.focus();
+    });
   },
   updateObjects(values) {
     objects = values;
@@ -1778,14 +1864,15 @@ function configureShell() {
     closeFigureSettings();
     card?.focusSettings();
   });
-  document.getElementById('app-name').textContent = strings.app_name;
   document.getElementById('outline-heading').textContent = strings.outline_heading;
-  document.getElementById('insert-result').textContent = strings.insert_result;
-  setIcon(document.getElementById('file-menu-label'), 'file', strings.file_menu);
-  document.querySelector('[data-action="new"]').textContent = strings.new;
-  document.querySelector('[data-action="open"]').textContent = strings.open;
-  document.querySelector('[data-action="save-as"]').textContent = strings.save_as;
+  document.getElementById('empty-state-intro').textContent = strings.empty_intro;
+  configureEmptyAction('write', 'note', strings.empty_write, strings.empty_write_detail);
+  configureEmptyAction('plot', 'plot', strings.empty_insert_result, strings.empty_plot_unavailable);
+  configureEmptyAction('image', 'image', strings.empty_add_image, strings.empty_add_image_detail);
+  setIcon(document.querySelector('[data-action="new"]'), 'new_file', strings.new);
+  setIcon(document.querySelector('[data-action="open"]'), 'open_file', strings.open);
   setIcon(document.getElementById('save-button'), 'save', strings.save);
+  setIcon(document.querySelector('[data-action="save-as"]'), 'save_as', strings.save_as);
   setIcon(closeSettings, 'close', strings.close_inspector);
   document.querySelector('.brand-mark').replaceChildren(iconElement('notebook'));
   const outlineToggle = document.getElementById('outline-toggle');
@@ -1795,16 +1882,13 @@ function configureShell() {
     const visible = outlineToggle.getAttribute('aria-expanded') !== 'true';
     window.sciview.toggleOutline(visible);
   });
-  document.getElementById('insert-result').addEventListener('click', () => bridge.latest());
+  emptyState.querySelector('[data-empty-action="write"]').addEventListener('click', focusEditor);
+  emptyState.querySelector('[data-empty-action="plot"]').addEventListener('click', () => bridge.latest());
+  emptyState.querySelector('[data-empty-action="image"]').addEventListener('click', insertImageAtSelection);
   document.getElementById('save-button').addEventListener('click', () => bridge.saveDocument());
   document.querySelector('[data-action="new"]').addEventListener('click', () => bridge.newDocument());
   document.querySelector('[data-action="open"]').addEventListener('click', () => bridge.openDocument());
   document.querySelector('[data-action="save-as"]').addEventListener('click', () => bridge.saveAs());
-  document.querySelectorAll('.file-menu-items button').forEach(button => {
-    button.addEventListener('click', () => {
-      document.querySelector('.file-menu').open = false;
-    });
-  });
 }
 
 window.addEventListener('error', event => {
@@ -1865,18 +1949,11 @@ new QWebChannel(qt.webChannelTransport, async channel => {
     featureConfigs: {
       [Crepe.Feature.TopBar]: {
         buildTopBar: builder => {
-          builder.addGroup('sciview', 'SciView').addItem('waterfall', {
-            icon: plotIcon,
-            active: () => false,
-            onRun: () => bridge.latest(),
-          });
           for (const group of builder.build()) {
             for (const item of group.items) {
-              if (item.icon) {
-                const label = item.key === 'waterfall' ? strings.insert_result
-                  : item.key.replaceAll('-', ' ').replace(/^./, character => character.toUpperCase());
-                item.icon = `<span data-format-command="${item.key}" role="img" title="${label}" aria-label="${label}">${item.icon}</span>`;
-              }
+              if (!item.icon) continue;
+              const label = item.key.replaceAll('-', ' ').replace(/^./, character => character.toUpperCase());
+              item.icon = `<span data-format-command="${item.key}" role="img" title="${label}" aria-label="${label}">${item.icon}</span>`;
             }
           }
         },
@@ -1892,10 +1969,13 @@ new QWebChannel(qt.webChannelTransport, async channel => {
         onImageLoadError: () => bridge.failed(strings.image_failed),
       },
       [Crepe.Feature.BlockEdit]: {
-        buildMenu: builder => builder.addGroup('sciview', 'SciView').addItem('plot', {
+        buildMenu: builder => builder.addGroup('sciview', strings.scientific_group).addItem('plot', {
           label: strings.plot_block,
           icon: plotIcon,
-          onRun: () => bridge.latest(),
+          onRun: ctx => {
+            ctx.get(commandsCtx).call(clearTextInCurrentBlockCommand.key);
+            bridge.latest();
+          },
         }),
       },
     },
@@ -1906,6 +1986,7 @@ new QWebChannel(qt.webChannelTransport, async channel => {
   let syncTimer = 0;
   editor.config(ctx => {
     ctx.get(listenerCtx).updated((ctx, doc) => {
+      updateEmptyState(doc);
       if (suppress) {
         updateOutline();
         return;
@@ -1921,5 +2002,8 @@ new QWebChannel(qt.webChannelTransport, async channel => {
   const toolbar = document.querySelector('.milkdown-top-bar');
   toolbar.setAttribute('role', 'toolbar');
   toolbar.setAttribute('aria-label', strings.formatting);
+  // Crepe appends its document to the root; the empty-document actions follow it.
+  document.getElementById('editor').append(emptyState);
+  updateEmptyState();
   bridge.ready();
 });

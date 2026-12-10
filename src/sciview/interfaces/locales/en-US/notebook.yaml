@@ -97,8 +97,35 @@ notebook.placeholder:
   text: "Write notes, or type / to insert a block…"
   context: "Hint shown only in an empty document."
 notebook.plot_block:
-  text: "Plot — latest result"
-  context: "Slash menu entry opening the latest native plot to add to the notebook."
+  text: "Waterfall plot"
+  context: "Slash-menu entry that inserts the latest scientific waterfall at the active block."
+notebook.scientific_group:
+  text: "Scientific"
+  context: "Block-edit and slash-menu group for SciView scientific objects."
+notebook.empty_intro:
+  text: "Write an observation, or bring a result into your document."
+  context: "One-line invitation above the empty notebook suggestions."
+notebook.empty_write:
+  text: "Write a note"
+  context: "Action that focuses the empty notebook for writing."
+notebook.empty_write_detail:
+  text: "Start with an observation or note."
+  context: "Explains the empty notebook writing action."
+notebook.empty_insert_result:
+  text: "Insert a result"
+  context: "Action that inserts the latest available scientific plot."
+notebook.empty_plot_detail:
+  text: "Add the latest waterfall at the cursor."
+  context: "Explains scientific insertion when a processed result is available."
+notebook.empty_plot_unavailable:
+  text: "No processed waterfall is available yet."
+  context: "Explains scientific insertion when SciView has no result to add."
+notebook.empty_add_image:
+  text: "Add an image"
+  context: "Action that uses the native editor image insertion workflow."
+notebook.empty_add_image_detail:
+  text: "Choose an image for this document."
+  context: "Explains the empty notebook image action."
 notebook.curve_summary:
   text: "{count} curves · Interactive scientific result"
   context: "Concise scientific content summary below a notebook plot title."
@@ -235,21 +262,21 @@ notebook.unsaved:
 notebook.unsaved_detail:
   text: "Save your notebook before continuing?"
   context: "Save, discard or cancel the pending action."
-notebook.app_name:
-  text: "SciView Notebook"
-  context: "Application label in the notebook document bar."
 notebook.outline_heading:
   text: "On this page"
   context: "Heading for the document outline rail."
-notebook.insert_result:
-  text: "Insert waterfall"
-  context: "Insert the latest available waterfall into the notebook at the current cursor."
-notebook.file_menu:
-  text: "File"
-  context: "Notebook document actions menu."
 notebook.saved_state:
-  text: "All changes saved"
-  context: "Notebook save state shown in the document bar."
+  text: "Saved"
+  context: "Notebook save state after successful persistence."
+notebook.unsaved_state:
+  text: "Unsaved changes"
+  context: "Notebook save state while the browser editor differs from persisted content."
+notebook.saving_state:
+  text: "Saving…"
+  context: "Notebook save state while persistence is in progress."
+notebook.save_failed_state:
+  text: "Save failed"
+  context: "Notebook save state after persistence fails."
 notebook.curve_controls:
   text: "Curve appearance"
   context: "Inspector section for the selected curve."

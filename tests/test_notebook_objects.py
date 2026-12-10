@@ -264,6 +264,43 @@ def test_notebook_image_controls_reject_invalid_log_scale_without_losing_state(n
         editor.close()
 
 
+def test_notebook_save_failure_reports_unsaved_state(tmp_path, monkeypatch, notebook_app):
+    from sciview.interfaces.stable_qt.widgets.notebook_editor import NotebookEditor
+    from test_image_playback import read_editor_value, wait_until
+    import sciview.interfaces.stable_qt.widgets.notebook_editor as notebook_editor
+
+    errors = []
+    editor = NotebookEditor(SimpleNamespace(report_error=errors.append))
+    editor.resize(900, 700)
+    editor.show()
+    try:
+        wait_until(lambda: editor.editor_ready)
+        assert editor.snapshot_markdown() == ""
+        editor.document.markdown = "# Observation\n"
+        editor.page.runJavaScript("sciview.setDocument('# Observation\\n', {})")
+        editor.set_dirty()
+        wait_until(lambda: read_editor_value(
+            editor.page, "document.querySelector('#save-state').textContent",
+        ) == "Unsaved changes")
+        monkeypatch.setattr(
+            notebook_editor, "choose_path",
+            lambda *_args, **_kwargs: (str(tmp_path / "failed.md"), ""),
+        )
+        def fail_save(*_args, **_kwargs):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(notebook_editor, "save_notebook", fail_save)
+        assert not editor.save()
+        assert editor.dirty
+        assert editor.document.path is None
+        wait_until(lambda: read_editor_value(
+            editor.page, "document.querySelector('#save-state').textContent",
+        ) == "Save failed")
+        assert any("disk full" in message for message in errors)
+    finally:
+        editor.close()
+
+
 def test_processing_tabs_insert_results_into_notebook_and_reopen(tmp_path, monkeypatch, notebook_app):
     from PyQt6.QtWidgets import QMessageBox
 
@@ -317,6 +354,23 @@ def test_processing_tabs_insert_results_into_notebook_and_reopen(tmp_path, monke
         assert curve_object.title == "Circular Average 1"
         assert curve_object.sources == [str(image_path)]
         assert curve_object.state.curve_styles[0].color == window.plot_style.line_color
+        results.notebook.document.markdown = (
+            results.notebook.snapshot_markdown() + "\n\nNotes before the next figure.\n"
+        )
+        results.notebook._show_document()
+        wait_until(lambda: read_editor_value(
+            results.notebook.page,
+            f"document.querySelector('.plot-card[data-object-id=\"{curve_key}\"]') !== null",
+        ))
+        results.notebook.page.runJavaScript(
+            f"document.querySelector('.plot-card[data-object-id=\"{curve_key}\"]')"
+            ".dispatchEvent(new MouseEvent('mousedown', {bubbles: true}))",
+        )
+        wait_until(lambda: read_editor_value(
+            results.notebook.page,
+            f"document.querySelector('.plot-card[data-object-id=\"{curve_key}\"]')"
+            ".classList.contains('selected')",
+        ))
 
         window.show_processing_tab("transform")
         window.publish_shared_calibration(_calibration())
@@ -347,6 +401,13 @@ def test_processing_tabs_insert_results_into_notebook_and_reopen(tmp_path, monke
             results.notebook.page,
             f"document.querySelector('.plot-card[data-object-id=\"{image_key}\"] .image-colorbar') !== null",
         )
+        # A result handed over from another tab follows the selected figure, like a caret insertion.
+        inserted_markdown = results.notebook.snapshot_markdown()
+        assert inserted_markdown.index(f"sciview:{curve_key}") < inserted_markdown.index(
+            f"sciview:{image_key}",
+        ) < inserted_markdown.index("Notes before the next figure.")
+        results._active_object = None
+        results._inline_selected_object = None
         assert read_editor_value(
             results.notebook.page,
             f"document.querySelector('.plot-card[data-object-id=\"{image_key}\"] .plot-legend').hidden",

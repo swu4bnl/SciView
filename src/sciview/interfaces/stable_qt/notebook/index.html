@@ -8,25 +8,20 @@
 <body>
   <div class="notebook-app">
     <header class="app-bar">
-      <div class="brand">
+      <div class="document-identity">
         <span class="brand-mark" aria-hidden="true">S</span>
         <div>
-          <div class="brand-name" id="app-name"></div>
           <div class="document-name" id="document-name"></div>
+          <div class="save-state" id="save-state" aria-live="polite"></div>
         </div>
       </div>
       <div class="document-actions">
-        <span class="save-state" id="save-state" aria-live="polite"></span>
-        <button id="insert-result" class="primary-button" type="button" hidden></button>
-        <details class="file-menu">
-          <summary id="file-menu-label"></summary>
-          <div class="file-menu-items">
-            <button type="button" data-action="new"></button>
-            <button type="button" data-action="open"></button>
-            <button type="button" data-action="save-as"></button>
-          </div>
-        </details>
-        <button id="save-button" class="save-button" type="button"></button>
+        <div class="file-actions">
+          <button type="button" data-action="new"></button>
+          <button type="button" data-action="open"></button>
+          <button id="save-button" class="save-button" type="button"></button>
+          <button type="button" data-action="save-as"></button>
+        </div>
       </div>
     </header>
     <div class="work-area" id="work-area">
@@ -38,7 +33,25 @@
         </button>
         <nav id="outline" aria-label="Notebook outline"></nav>
       </aside>
-      <main id="editor"></main>
+      <main id="editor">
+        <section class="empty-state" id="empty-state" aria-labelledby="empty-state-intro" hidden>
+          <p class="empty-state-intro" id="empty-state-intro"></p>
+          <div class="empty-state-actions">
+            <button type="button" data-empty-action="write">
+              <span class="empty-action-icon" aria-hidden="true"></span>
+              <span class="empty-action-copy"><strong></strong><small></small></span>
+            </button>
+            <button type="button" data-empty-action="plot">
+              <span class="empty-action-icon" aria-hidden="true"></span>
+              <span class="empty-action-copy"><strong></strong><small></small></span>
+            </button>
+            <button type="button" data-empty-action="image">
+              <span class="empty-action-icon" aria-hidden="true"></span>
+              <span class="empty-action-copy"><strong></strong><small></small></span>
+            </button>
+          </div>
+        </section>
+      </main>
       <aside id="figure-settings" class="figure-settings" hidden aria-labelledby="figure-settings-heading">
         <header class="figure-settings-header">
           <h2 id="figure-settings-heading"></h2>
