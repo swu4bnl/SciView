@@ -32,35 +32,50 @@ viewer.beam_center.label:
   text: Beam Center
   context: Toggle for the calibrated direct-beam position marker on the detector image.
 viewer.beam_center.tooltip:
-  text: Show or hide the calibrated beam center.
-  context: Visibility control for the calibrated direct-beam position marker.
+  text: Show or hide the calibrated beam center marker. Display only.
+  context: Visibility control for the calibrated direct-beam position marker; it changes no data.
 viewer.mask.label:
   text: Mask
   context: Visibility toggle for the detector mask overlay, not a mask editing command.
 viewer.mask.tooltip:
-  text: Show or hide the active mask.
-  context: Visibility control for the active detector mask overlay.
+  text: Show or hide the active mask overlay. Display only; the mask itself is unchanged.
+  context: Visibility control for the active detector mask overlay; the mask and its use are unaffected.
 viewer.home.label:
   text: Home
-  context: Image-viewer command for returning to the full image extent.
+  context: Curve-viewer command for returning to the full plot extent; image viewers use Fit.
 viewer.home.tooltip:
   text: Show the full image.
   context: Resets image pan and zoom without modifying pixel data.
+viewer.fit.label:
+  text: Fit
+  context: Image-viewer command that fits the whole image in the view.
+viewer.fit.tooltip:
+  text: Fit the whole image in the view. Resets pan and zoom only.
+  context: Resets image pan and zoom without modifying pixel data; not a curve-fitting command.
+viewer.annotate.label:
+  text: Annotate
+  context: Caption for the image-viewer toggle that opens the display-only drawing tools.
+viewer.more.label:
+  text: More
+  context: Caption for the image-viewer button that opens a menu of rarely used view actions.
+viewer.more.tooltip:
+  text: "More: copy or save the image view."
+  context: Tooltip for the overflow menu button holding the copy and save commands.
 viewer.auto.label:
   text: Auto
   context: Image-viewer command for automatically setting color limits from image intensities.
 viewer.auto.tooltip:
-  text: Set color limits from the current image.
+  text: Set the Max and Min color limits from the current image. Display only.
   context: Automatic intensity display limits; image pixel data is unchanged.
 viewer.copy.label:
-  text: Copy
-  context: Command for copying the displayed image view to the system clipboard.
+  text: Copy view to clipboard
+  context: Menu command for copying the displayed image view to the system clipboard.
 viewer.copy.tooltip:
   text: Copy the image view to the clipboard. Include the current colors and overlays.
   context: Copies a visual rendering rather than the source detector data.
 viewer.save.label:
-  text: Save
-  context: Command for exporting the displayed image view as a PNG file.
+  text: Save view as PNG…
+  context: Menu command for exporting the displayed image view as a PNG file.
 viewer.save.tooltip:
   text: Save the image view as a PNG file. Include the current colors and overlays.
   context: Exports a visual rendering rather than saving raw detector data.

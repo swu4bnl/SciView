@@ -33,6 +33,23 @@ class WaterfallInputError(ValueError):
         self.destination = destination
 
 
+def failure_reason(exc: BaseException, path: str | None = None) -> str:
+    """One short line for a figure or status bar; the log keeps the traceback and full path.
+
+    A file error is reduced to its plain cause. The file is named only when it is not
+    ``path``, the source the caller already shows beside the reason.
+    """
+    if isinstance(exc, OSError) and exc.strerror:
+        cause = (
+            "file not found" if isinstance(exc, FileNotFoundError)
+            else "permission denied" if isinstance(exc, PermissionError) else exc.strerror
+        )
+        name = Path(str(exc.filename)).name if exc.filename else ""
+        return f"{name}: {cause}" if name and (path is None or name != Path(path).name) else cause
+    text = " ".join(str(exc).split()) or type(exc).__name__
+    return text if len(text) <= 160 else text[:159].rstrip() + "…"
+
+
 @dataclass(slots=True)
 class WaterfallRequest:
     paths: tuple[str, ...]
@@ -83,20 +100,30 @@ def notebook_waterfall(run: WaterfallRun, state: PlotState, title: str) -> Curve
 def refresh_waterfall(plot: CurveFigure, run: WaterfallRun) -> None:
     """Replace a figure's scientific content in place, keeping identity and presentation.
 
-    Marks index samples of the previous arrays, so they are cleared; curve
-    appearance and visibility survive for sources that are still present.
+    Marks index samples of the previous arrays, so they are cleared. Curve appearance,
+    legend names and visibility belong to a source file: they follow it to its new
+    position and are dropped with it.
     """
     if run.cancelled or any(curve.result is None for curve in run.curves) or len(run.curves) != len(run.request.paths):
         raise ValueError("An incomplete run cannot replace a saved figure.")
-    updated = notebook_waterfall(run, replace(plot.state, marks=[], selected_index=None), plot.title)
-    sources = set(updated.sources)
-    updated.state.hidden_sources = [source for source in plot.state.hidden_sources if source in sources]
-    updated.state.curve_styles = {
-        index: style for index, style in plot.state.curve_styles.items() if index < len(updated.sources)
-    }
+    # Styles are indexed by the previous file order; they are placed below, once the new order is known.
+    updated = notebook_waterfall(
+        run, replace(plot.state, marks=[], selected_index=None, curve_styles={}), plot.title,
+    )
+    position = {source: index for index, source in enumerate(updated.sources)}
+
+    def follow_source(by_index: dict[int, Any]) -> dict[int, Any]:
+        return {
+            position[plot.sources[index]]: value for index, value in by_index.items()
+            if index < len(plot.sources) and plot.sources[index] in position
+        }
+
+    updated.state.hidden_sources = [source for source in plot.state.hidden_sources if source in position]
+    updated.state.curve_styles = follow_source(plot.state.curve_styles)
+    had_curves = any(curve.x is not None for curve in plot.curves)
     updated.figure = replace(
-        plot.figure,
-        legend_names={index: name for index, name in plot.figure.legend_names.items() if index < len(updated.sources)},
+        plot.figure if had_curves else updated.figure,
+        legend_names=follow_source(plot.figure.legend_names), show_legend=plot.figure.show_legend,
     )
     updated.validate()
     for name in ("sources", "curves", "provenance", "mask", "cancelled", "runtime_s", "state", "figure"):
@@ -201,6 +228,29 @@ def snapshot_waterfall(paths: tuple[str, ...], template: ReductionRequest) -> Wa
     return WaterfallRequest(paths, reduction, shape, provenance)
 
 
+def within_q_limits(result: ReductionResult, q_min: float | None, q_max: float | None) -> ReductionResult:
+    """Keep the samples inside the requested q range.
+
+    SciAnalysis bins the whole unmasked detector and takes no q range, so the limits
+    select which of its bins are reported; the values of the bins that remain are unchanged.
+    """
+    keep = np.ones(result.x.shape, dtype=bool)
+    if q_min is not None:
+        keep &= result.x >= q_min
+    if q_max is not None:
+        keep &= result.x <= q_max
+    if keep.all():
+        return result
+    if not keep.any():
+        raise ValueError("The q limits leave no points of this curve.")
+    metadata = {
+        key: [item for item, kept in zip(value, keep) if kept]
+        if key in ("x_err", "y_err") and isinstance(value, list) and len(value) == keep.size else value
+        for key, value in result.metadata.items()
+    }
+    return replace(result, x=result.x[keep], y=result.y[keep], metadata=metadata)
+
+
 def load_waterfall_image(path: str) -> np.ndarray:
     """Use SciAnalysis detector readers without coercing stacks into single frames."""
     classes = _load_scianalysis_classes()
@@ -243,12 +293,15 @@ def run_waterfall(
                     raise ValueError("Calibrated reduction is unavailable; pixel-coordinate fallback was rejected.")
                 if result.x.shape != result.y.shape or result.x.ndim != 1:
                     raise ValueError("Reduction did not return matching one-dimensional coordinates and intensities.")
+                result = within_q_limits(result, request.reduction.q_min, request.reduction.q_max)
                 if not np.any(np.isfinite(result.x) & np.isfinite(result.y)):
                     raise ValueError("Reduction returned no finite curve points.")
                 curve = WaterfallCurve(index, path, result, runtime_s=perf_counter() - frame_started)
             except Exception as exc:
                 logger.exception("Waterfall reduction failed for %s", path)
-                curve = WaterfallCurve(index, path, error=str(exc), runtime_s=perf_counter() - frame_started)
+                curve = WaterfallCurve(
+                    index, path, error=failure_reason(exc, path), runtime_s=perf_counter() - frame_started,
+                )
             run.curves.append(curve)
             if on_curve is not None:
                 on_curve(curve)

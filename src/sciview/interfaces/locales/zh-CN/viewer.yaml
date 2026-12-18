@@ -32,35 +32,50 @@ viewer.beam_center.label:
   text: 束心
   context: Toggle for the calibrated direct-beam position marker on the detector image.
 viewer.beam_center.tooltip:
-  text: 显示或隐藏已校准的束心。
-  context: Visibility control for the calibrated direct-beam position marker.
+  text: 显示或隐藏已校准的束心标记。仅影响显示。
+  context: Visibility control for the calibrated direct-beam position marker; it changes no data.
 viewer.mask.label:
   text: 掩膜
   context: Visibility toggle for the detector mask overlay, not a mask editing command.
 viewer.mask.tooltip:
-  text: 显示或隐藏当前掩膜。
-  context: Visibility control for the active detector mask overlay.
+  text: 显示或隐藏当前掩膜的叠加显示。仅影响显示，掩膜本身不变。
+  context: Visibility control for the active detector mask overlay; the mask and its use are unaffected.
 viewer.home.label:
   text: 复位
-  context: Image-viewer command for returning to the full image extent.
+  context: Curve-viewer command for returning to the full plot extent; image viewers use Fit.
 viewer.home.tooltip:
   text: 显示完整图像。
   context: Resets image pan and zoom without modifying pixel data.
+viewer.fit.label:
+  text: 适应
+  context: Image-viewer command that fits the whole image in the view.
+viewer.fit.tooltip:
+  text: 在视图中显示完整图像。仅重置平移和缩放。
+  context: Resets image pan and zoom without modifying pixel data; not a curve-fitting command.
+viewer.annotate.label:
+  text: 标注
+  context: Caption for the image-viewer toggle that opens the display-only drawing tools.
+viewer.more.label:
+  text: 更多
+  context: Caption for the image-viewer button that opens a menu of rarely used view actions.
+viewer.more.tooltip:
+  text: "更多：复制或保存图像视图。"
+  context: Tooltip for the overflow menu button holding the copy and save commands.
 viewer.auto.label:
   text: 自动
   context: Image-viewer command for automatically setting color limits from image intensities.
 viewer.auto.tooltip:
-  text: 根据当前图像设置颜色范围。
+  text: 根据当前图像设置颜色范围的最大值和最小值。仅影响显示。
   context: Automatic intensity display limits; image pixel data is unchanged.
 viewer.copy.label:
-  text: 复制
-  context: Command for copying the displayed image view to the system clipboard.
+  text: 复制视图到剪贴板
+  context: Menu command for copying the displayed image view to the system clipboard.
 viewer.copy.tooltip:
   text: 将图像视图复制到剪贴板，包括当前颜色和叠加层。
   context: Copies a visual rendering rather than the source detector data.
 viewer.save.label:
-  text: 保存
-  context: Command for exporting the displayed image view as a PNG file.
+  text: 将视图保存为 PNG…
+  context: Menu command for exporting the displayed image view as a PNG file.
 viewer.save.tooltip:
   text: 将图像视图保存为 PNG 文件，包括当前颜色和叠加层。
   context: Exports a visual rendering rather than saving raw detector data.

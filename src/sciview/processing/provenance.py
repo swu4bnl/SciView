@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from hashlib import sha256
 from importlib.metadata import PackageNotFoundError, version
+from inspect import signature
 import logging
 from typing import Any
 
@@ -15,13 +16,12 @@ logger = logging.getLogger(__name__)
 GEOMETRY_ANGLES = ("det_orient", "det_tilt", "det_phi", "incident_angle", "sample_normal")
 
 
-def detector_geometry(calibration: Any) -> tuple[tuple[int, int], dict[str, float]]:
-    """Capture detector shape and geometry as plain numbers.
+def geometry_values(calibration: Any) -> dict[str, float]:
+    """Capture the numbers that define a calibration, without its image size.
 
-    Raises ValueError when the calibration cannot describe a usable detector.
+    Raises ValueError when they do not describe a usable geometry.
     """
     try:
-        shape = (int(calibration.height), int(calibration.width))
         geometry = {
             "wavelength_A": float(calibration.wavelength_A),
             "pixel_size_um": float(calibration.pixel_size_um),
@@ -30,15 +30,45 @@ def detector_geometry(calibration: Any) -> tuple[tuple[int, int], dict[str, floa
             "beam_y": float(calibration.y0),
         }
         for name in GEOMETRY_ANGLES:
-            if hasattr(calibration, name):
+            if getattr(calibration, name, None) is not None:
                 geometry[name] = float(getattr(calibration, name))
     except (AttributeError, TypeError, ValueError) as exc:
         raise ValueError(str(exc)) from exc
-    if min(shape) < 1 or not all(np.isfinite(list(geometry.values()))):
+    if not all(np.isfinite(list(geometry.values()))):
         raise ValueError("Detector dimensions and geometry must be finite.")
     if min(geometry[key] for key in ("wavelength_A", "pixel_size_um", "distance_m")) <= 0:
         raise ValueError("Wavelength, pixel size and distance must be positive.")
-    return shape, geometry
+    return geometry
+
+
+def detector_geometry(calibration: Any) -> tuple[tuple[int, int], dict[str, float]]:
+    """Capture detector shape and geometry as plain numbers.
+
+    Raises ValueError when the calibration cannot describe a usable detector.
+    """
+    try:
+        shape = (int(calibration.height), int(calibration.width))
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise ValueError(str(exc)) from exc
+    if min(shape) < 1:
+        raise ValueError("Detector dimensions and geometry must be finite.")
+    return shape, geometry_values(calibration)
+
+
+def calibration_from_geometry(geometry: dict[str, float], shape: tuple[int, int]) -> Any:
+    """Rebuild the SciAnalysis calibration that ``detector_geometry`` described."""
+    from sciview.profiles.cms_profile import get_calibration_class
+
+    calibration = get_calibration_class()(wavelength_A=float(geometry["wavelength_A"]))
+    calibration.set_image_size(int(shape[1]), height=int(shape[0]))
+    calibration.set_pixel_size(pixel_size_um=float(geometry["pixel_size_um"]))
+    calibration.set_beam_position(float(geometry["beam_x"]), float(geometry["beam_y"]))
+    calibration.set_distance(float(geometry["distance_m"]))
+    accepted = signature(calibration.set_angles).parameters
+    angles = {name: float(geometry[name]) for name in GEOMETRY_ANGLES if name in geometry and name in accepted}
+    # SciAnalysis leaves sample_normal unset until set_angles initializes its defaults.
+    calibration.set_angles(**angles)
+    return calibration
 
 
 def mask_record(mask: np.ndarray | None) -> dict[str, Any] | None:
@@ -80,6 +110,8 @@ def processing_provenance(
         "mask_source": metadata.get("mask_source"),
         "calibration_label": metadata.get("calibration_label"),
         "mask_label": metadata.get("mask_label"),
+        # Beam center and distance of the chosen calibration before a figure's local correction.
+        "calibration_start": metadata.get("calibration_start"),
         "mask": mask_record(mask),
         "software_versions": software_versions(),
     }

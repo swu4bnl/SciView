@@ -46,12 +46,12 @@ The selected image is shared with the analysis tabs when you switch tabs.
 
 ### Image Annotations (Experimental)
 
-Use **Mark** in Image Browser to add display-only strokes, shapes, or text.
+Use **Annotate** in Image Browser to add display-only strokes, shapes, or text.
 
 One shared layer stays in the same detector pixel coordinates while browsing images,
 including during playback. Marks outside a smaller image are hidden, not deleted.
 The layer lasts until the tab is rebuilt or the application closes; annotations are not saved in
-session files. Viewer copy/save includes visible marks, but raw image exports,
+session files. The viewer's copy and save commands under **More** include visible marks, but raw image exports,
 masks, calibration, reductions, transforms, and batch processing do not use them.
 
 ### Tiled Data (In development)

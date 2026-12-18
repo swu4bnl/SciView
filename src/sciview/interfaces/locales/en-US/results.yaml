@@ -33,15 +33,18 @@ results.recalculate:
 results.recalculate_changed:
   text: "Recalculate · settings changed"
   context: "Recalculation action after processing settings changed; saved notebook objects are not replaced."
+results.retry_selection:
+  text: "Retry Waterfall"
+  context: "Notebook corner action that runs a Waterfall selection again after it was refused for a settings problem."
+results.queued_after_update:
+  text: "The new Waterfall starts when the running figure update has finished."
+  context: "Status bar note when Waterfall is requested while a figure's Update is running; the Update is not interrupted."
 results.recalculate.tooltip:
-  text: "Reprocess this figure's source images with the current Calibration, Mask and processing settings, updating the figure in place."
-  context: "Tooltip of the per-figure update action and of the explorer's recalculate action; marks are reset because sample indices change."
-results.update_kept:
-  text: "Update kept the previous figure: {good} / {total} sources succeeded."
-  context: "An in-place update was not applied because the recomputation was cancelled or some sources failed."
-  placeholders:
-    good: "Successful source count."
-    total: "Requested source count."
+  text: "Recalculate this map from its source image with the current Transform, Calibration and Mask settings. The figure is updated in place."
+  context: "Tooltip of the Update action on a map figure whose Transform, calibration or mask settings changed since it was computed."
+results.recalculate.new_tooltip:
+  text: "Process these images with the current Calibration, Mask and Reduction settings and insert the result as a new figure. Existing figures are not changed."
+  context: "Tooltip of the Notebook corner action shown while a refused Waterfall selection is waiting; it runs that selection with the tabs' current settings. Curve figures are recalculated only from their own Processing section."
 results.update_unsupported:
   text: "This figure cannot be updated from the current settings."
   context: "Update requested for a figure type that has no recomputation path."
@@ -161,11 +164,13 @@ results.cancelled:
     good: "Successful curve count."
     total: "Requested image count."
 results.incomplete:
-  text: "Incomplete · {good} / {total} curves available; failed sources are marked in the list."
-  context: "Finished with failures; retained curves can be inspected and exported."
+  text: "Incomplete · {good} of {total} files gave a curve ({name}: {error})."
+  context: "Finished with failures; names the first failed file and its reason because no list of sources is on screen."
   placeholders:
     good: "Successful curve count."
     total: "Requested image count."
+    name: "First failed file name."
+    error: "Short failure reason."
 results.complete:
   text: "{good} / {total} curves available"
   context: "Completed series; fewer available curves than inputs indicates failures."

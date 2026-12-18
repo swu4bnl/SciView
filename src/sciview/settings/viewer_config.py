@@ -15,6 +15,7 @@ class ViewerColors:
     default_crosshair: str = "#ff0000"
     default_mask: str = "#ef4444"
     default_annotation: str = "#16C60C"
+    label_backing: tuple[int, int, int, int] = (0, 0, 0, 150)
     mask_preview: str = "#facc15"
 
 
@@ -25,6 +26,7 @@ class ViewerBehavior:
     default_point_size: float = 8.0
     default_line_width: float = 1.5
     default_annotation_width: int = 5
+    divider_grip_size: float = 14.0
     auto_level_percentiles: tuple[float, float] = (1.0, 99.5)
 
 
@@ -39,6 +41,8 @@ class ViewerToolbarAction:
 class ViewerToolbarGroup:
     key: str
     actions: tuple[str, ...]
+    # Fixed groups stay visible beside the other tools when a narrow viewer scrolls them.
+    fixed: bool = False
 
 
 @dataclass(frozen=True)
@@ -263,30 +267,45 @@ def colormap_lut(name: str):
 VIEWER_TOOLBAR_ACTIONS = (
     ViewerToolbarAction("pan", "viewer.pan.label", "viewer.pan.tooltip"),
     ViewerToolbarAction("zoom", "viewer.zoom.label", "viewer.zoom.tooltip"),
+    ViewerToolbarAction("fit", "viewer.fit.label", "viewer.fit.tooltip"),
     ViewerToolbarAction("beam_center", "viewer.beam_center.label", "viewer.beam_center.tooltip"),
     ViewerToolbarAction("mask", "viewer.mask.label", "viewer.mask.tooltip"),
+    # Curve viewers keep their own Home command; image viewers use Fit.
     ViewerToolbarAction("home", "viewer.home.label", "viewer.home.tooltip"),
     ViewerToolbarAction("auto", "viewer.auto.label", "viewer.auto.tooltip"),
+    ViewerToolbarAction("more", "viewer.more.label", "viewer.more.tooltip"),
     ViewerToolbarAction("copy", "viewer.copy.label", "viewer.copy.tooltip"),
     ViewerToolbarAction("save", "viewer.save.label", "viewer.save.tooltip"),
 )
 
+# Auto leads the display group so it sits directly beside the Max/Min limits.
 VIEWER_TOOLBAR_GROUPS = (
-    ViewerToolbarGroup("navigation", ("pan", "zoom", "home")),
+    ViewerToolbarGroup("navigation", ("pan", "zoom", "fit")),
     ViewerToolbarGroup("overlays", ("beam_center", "mask")),
-    ViewerToolbarGroup("output", ("copy", "save")),
     ViewerToolbarGroup("display", ("auto",)),
+    ViewerToolbarGroup("output", ("more",), fixed=True),
 )
+
+# Rarely used actions offered from the More button's menu instead of the toolbar.
+VIEWER_OVERFLOW_ACTIONS = ("copy", "save")
 
 VIEWER_TOOL_ICON_FILES = {
     "pan": "viewer_pan.svg",
     "zoom": "viewer_zoom.svg",
+    "fit": "viewer_fit.svg",
     "beam_center": "tab_calibration.svg",
     "mask": "tab_mask_editing.svg",
     "home": "viewer_home.svg",
     "auto": "viewer_auto.svg",
+    "more": "tool_more.svg",
     "copy": "viewer_copy.svg",
     "save": "viewer_save.svg",
+}
+
+# Overlay toggles show what they control together with an eye for its visibility.
+VIEWER_OVERLAY_ICON_FILES = {
+    "beam_center": ("viewer_beam_center_visible.svg", "viewer_beam_center_hidden.svg"),
+    "mask": ("viewer_mask_visible.svg", "viewer_mask_hidden.svg"),
 }
 
 MASK_TOOL_NAMES = ("Brush", "Eraser", "Line", "Rectangle", "Circle", "Polygon", "Smart Fill")

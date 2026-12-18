@@ -671,6 +671,11 @@ class SciAnaApp(QMainWindow):
                 event.ignore()
                 return
         for index, icon_key in self._tab_icon_keys.items():
+            if icon_key == "batch":
+                panel = getattr(self.tab_widget.widget(index), "analyses", None)
+                if panel:
+                    for worker in panel.jobs:
+                        worker.cancel()
             if icon_key in {"image_browser", "results"}:
                 self.tab_widget.widget(index).close()
         workers = [
@@ -860,13 +865,18 @@ class SciAnaApp(QMainWindow):
             self._switching_to_notebook = False
         return results
 
-    def explore_waterfall(self, paths: tuple[str, ...]):
+    def explore_waterfall(self, paths=None, *, figure=None):
+        """Open the experiment's workflows without publishing another Browser image."""
+        self._switching_to_notebook = True
         try:
-            results = self._show_notebook()
-        except ValueError as exc:
+            batch = self.processing_tab("batch")
+            batch.modes.setCurrentWidget(batch.analyses)
+            self.tab_widget.setCurrentWidget(batch)
+            batch.analyses.open(paths, figure)
+        except Exception as exc:
             self.report_error(str(exc), exc)
-            return
-        results.explore(tuple(paths))
+        finally:
+            self._switching_to_notebook = False
 
     def add_to_notebook(self, scientific_object) -> None:
         """Insert a processed result into the active notebook and show it."""

@@ -1,6 +1,6 @@
 import 'core-js/actual/array/at';
 import { Crepe } from '@milkdown/crepe';
-import { commandsCtx, editorViewCtx, serializerCtx } from '@milkdown/kit/core';
+import { commandsCtx, editorViewCtx } from '@milkdown/kit/core';
 import {
   addBlockTypeCommand, clearTextInCurrentBlockCommand, imageSchema,
 } from '@milkdown/kit/preset/commonmark';
@@ -17,10 +17,15 @@ import './editor.css';
 
 let editor, bridge, strings, colormaps = [], scales = [], suppress = false;
 let objects = {};
+// `cards` finds the card the inspector and selection work with. A pasted copy of a figure is a
+// second card for the same object, so everything that redraws goes through `liveCards`.
 const cards = new Map();
+const liveCards = new Set();
 const expandedFigures = new Map();
 let outlineSignature = null;
 let settingsFigureId = null;
+// Which of a figure's Data and Processing panels are open; kept while the document stays open.
+// Both panels fit beside the plot from this width of the text column; below it one opens at a time.
 const settingsPanel = document.getElementById('figure-settings');
 const settingsBody = document.getElementById('figure-settings-body');
 const emptyState = document.getElementById('empty-state');
@@ -38,7 +43,7 @@ function closeFigureSettings() {
   settingsFigureId = null;
   settingsPanel.hidden = true;
   settingsBody.replaceChildren();
-  settingsPanel.parentElement?.classList.remove('settings-open');
+  settingsPanel.closest('.plot-card')?.classList.remove('settings-open');
   document.querySelector('.notebook-app').append(settingsPanel);
   previous?.syncTools();
 }
@@ -46,6 +51,13 @@ function closeFigureSettings() {
 function svgElement(name, attributes = {}, text = null) {
   const element = document.createElementNS(svgNamespace, name);
   for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value);
+  if (text !== null) element.textContent = text;
+  return element;
+}
+
+function htmlElement(tag, className = '', text = null) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
   if (text !== null) element.textContent = text;
   return element;
 }
@@ -70,6 +82,9 @@ const iconPaths = {
   undo_mark: ['M4.5 8H15s5 0 5 4.7C20 18 15 18 15 18H6.3', 'M7.5 11.5L4 8l3.5-3.5'],
   update: ['M20 12a8 8 0 1 1-2.3-5.6', 'M20 4v4h-4'],
   close: ['M6 6l12 12', 'M18 6L6 18'],
+  alert: ['M12 4l9.5 16h-19z', 'M12 10v4.5', 'M12 17.4v.1'],
+  up: ['M12 19V5', 'M6 11l6-6 6 6'],
+  down: ['M12 5v14', 'M6 13l6 6 6-6'],
 };
 
 function iconElement(name) {
@@ -463,7 +478,7 @@ function renderPlot(card) {
     curve.x.length && curve.y.length && !hidden.has(curve.source));
   const ranges = plotRanges(object, visible);
   if (!ranges) {
-    card.readout.textContent = strings.hover_empty;
+    card.readout.textContent = '';
     return;
   }
   const chart = { width, height, left: 64, right: 18, top: 16, bottom: 42 };
@@ -526,7 +541,7 @@ function renderPlot(card) {
       'pointer-events': 'none',
     }, `${object.figure.x_label}=${tickText(curve.x[point])} ${unitText(object.figure.x_units)}, ${object.figure.y_label}=${tickText(curve.y[point])}`));
   }
-  card.readout.textContent = strings.hover_empty;
+  card.readout.textContent = '';
 }
 
 function makeEditable(element, hint) {
@@ -593,7 +608,10 @@ function plotNodeView(node, view, getPos) {
   });
   dom.addEventListener('focusin', () => { editHint.hidden = true; });
   dom.addEventListener('mousedown', event => {
-    if (event.target.closest('input, select, button, summary, .figure-settings, .figure-context-tools, .figure-editable, .legend-entry, .plot-resize')) return;
+    if (event.target.closest(
+      'input, select, button, summary, .figure-settings, .figure-context-tools, .figure-editable, .legend-entry,'
+      + ' .plot-resize',
+    )) return;
     if (event.target.closest('.plot-surface')) return;
     selectFigure();
     hideElementTools();
@@ -709,13 +727,19 @@ function plotNodeView(node, view, getPos) {
     if (settingsFigureId === id) closeFigureSettings();
     else card.openSettings(true);
   });
+  if (kind !== 'image') {
+    const origin = tool('plot', strings.origin_open, () => bridge.openFigureOrigin(id));
+    origin.dataset.plotAction = 'origin';
+    origin.classList.add('workflow-link');
+    origin.replaceChildren(document.createTextNode(strings.origin_open));
+  }
   settings.setAttribute('aria-controls', 'figure-settings');
   settings.setAttribute('aria-expanded', 'false');
   header.append(tools);
 
   const plotBody = document.createElement('div');
   plotBody.className = 'plot-body';
-  const idleReadout = kind === 'image' ? strings.hover_map : strings.hover_empty;
+  const idleReadout = kind === 'image' ? strings.hover_map : '';
   const readout = document.createElement('div');
   readout.className = 'plot-readout';
   readout.textContent = idleReadout;
@@ -862,6 +886,7 @@ function plotNodeView(node, view, getPos) {
     for (const input of limitInputs) input.addEventListener('change', sendLimits);
     return { focusTarget: colormap, colormap, scale, autoLimits, limitInputs };
   }
+
   const curveSettings = kind === 'image' ? null : buildCurveSettings();
   const imageSettings = kind === 'image' ? buildImageSettings() : null;
 
@@ -1352,7 +1377,14 @@ function plotNodeView(node, view, getPos) {
   const legend = document.createElement('div');
   legend.className = 'plot-legend';
   legend.setAttribute('aria-label', strings.legend);
-  dom.append(header, plotBody, legend, footer, contextTools);
+  // The plot stays in the middle; a figure's inputs open on either side of it and the
+  // appearance inspector takes the right-hand side.
+  const center = htmlElement('div', 'plot-center');
+  center.append(plotBody, legend, footer);
+  const workspace = htmlElement('div', 'plot-workspace');
+  workspace.append(center);
+  dom.append(header, workspace);
+  dom.append(contextTools);
   function positionAxisEditor() {
     const axisEditor = surface.querySelector('.axis-label-editor');
     if (!axisEditor) return;
@@ -1386,10 +1418,10 @@ function plotNodeView(node, view, getPos) {
     },
     openSettings(focus = false) {
       hideElementTools();
-      settingsPanel.parentElement?.classList.remove('settings-open');
+      settingsPanel.closest('.plot-card')?.classList.remove('settings-open');
       settingsFigureId = id;
       settingsBody.replaceChildren(figureSection);
-      dom.append(settingsPanel);
+      workspace.append(settingsPanel);
       settingsPanel.hidden = false;
       dom.classList.add('settings-open');
       card.syncTools();
@@ -1477,8 +1509,10 @@ function plotNodeView(node, view, getPos) {
       const object = objects[id];
       if (!object) return;
       if (document.activeElement !== title) title.value = object.title;
-      count.textContent = object.summary;
-      update.hidden = !object.stale;
+      count.textContent = kind === 'curves' && object.curves?.length === 1 ? '' : object.summary;
+      const originAction = tools.querySelector('[data-plot-action="origin"]');
+      if (originAction) originAction.hidden = !object.curves?.some(curve => curve.x.length);
+      update.hidden = kind !== 'image' || !object.stale;
       dom.classList.toggle('expanded', card.expanded);
       setIcon(expand, card.expanded ? 'collapse' : 'expand', card.expanded ? strings.collapse : strings.expand);
       expand.setAttribute('aria-expanded', String(card.expanded));
@@ -1544,6 +1578,7 @@ function plotNodeView(node, view, getPos) {
   };
   card.refresh();
   cards.set(id, card);
+  liveCards.add(card);
   if (settingsFigureId === id) card.openSettings();
   return {
     dom,
@@ -1566,6 +1601,7 @@ function plotNodeView(node, view, getPos) {
       resizeObserver.disconnect();
       cancelAnimationFrame(sizeFrame);
       cancelAnimationFrame(pointerFrame);
+      liveCards.delete(card);
       if (cards.get(id) === card) cards.delete(id);
       requestAnimationFrame(() => {
         if (settingsFigureId === id && !cards.has(id)) closeFigureSettings();
@@ -1671,7 +1707,7 @@ function navigate(position) {
   }
 }
 
-function insertPlotAtSelection(id) {
+function insertPlotAtSelection(id, after = null) {
   const object = objects[id];
   if (!object) throw new Error(strings.preview_failed);
   editor.action(ctx => {
@@ -1683,12 +1719,20 @@ function insertPlotAtSelection(id) {
     const fragment = Fragment.fromArray([image, view.state.schema.nodes.paragraph.create()]);
     let transaction = view.state.tr;
     let position;
-    if (view.state.selection instanceof NodeSelection) {
+    if (after !== null) {
+      let anchor = null;
+      view.state.doc.descendants((node, offset) => {
+        if (objectId(node) === after) anchor = offset + node.nodeSize;
+      });
+      if (anchor === null) throw new Error(strings.missing_object);
+      position = anchor;
+      transaction.insert(position, fragment);
+    } else if (view.state.selection instanceof NodeSelection) {
       position = view.state.selection.to;
       transaction.insert(position, fragment);
     } else {
-      transaction.deleteSelection();
-      const resolved = transaction.selection.$from;
+      // A result handoff must not replace selected scientific notes.
+      const resolved = transaction.selection.$to;
       try {
         if (resolved.parent.isTextblock && resolved.parent.content.size === 0) {
           // An empty block (such as the one left after a slash command) becomes the figure.
@@ -1699,8 +1743,8 @@ function insertPlotAtSelection(id) {
           transaction.split(position).insert(position, image);
         }
       } catch {
-        transaction = view.state.tr.deleteSelection();
-        const fallback = transaction.selection.$from;
+        transaction = view.state.tr;
+        const fallback = transaction.selection.$to;
         position = fallback.depth ? fallback.after(1) : fallback.pos;
         transaction.insert(position, fragment);
       }
@@ -1761,18 +1805,11 @@ window.sciview = {
     showSaveState(dirty ? 'unsaved' : 'saved');
   },
   setSaveState: showSaveState,
-  setLatestAvailable(available) {
-    const action = emptyState.querySelector('[data-empty-action="plot"]');
-    const detail = available ? strings.empty_plot_detail : strings.empty_plot_unavailable;
-    action.disabled = !available;
-    action.querySelector('small').textContent = detail;
-    action.setAttribute('aria-label', `${strings.empty_insert_result}. ${detail}`);
-  },
   setStale(id, stale) {
     const object = objects[id];
     if (!object) return;
     object.stale = stale;
-    cards.get(id)?.refresh();
+    for (const card of liveCards) if (card.id === id) card.refresh();
   },
   setDocument(markdown, values) {
     closeFigureSettings();
@@ -1781,6 +1818,8 @@ window.sciview = {
     suppress = true;
     editor.action(replaceAll(markdown, true));
     suppress = false;
+    // A reopened file keeps its figure IDs, so the editor keeps their cards: show the new objects in them.
+    for (const card of liveCards) card.refresh();
     updateOutline();
     updateEmptyState();
     editor.action(ctx => {
@@ -1794,7 +1833,7 @@ window.sciview = {
   },
   updateObjects(values) {
     objects = values;
-    for (const card of cards.values()) card.refresh();
+    for (const card of liveCards) card.refresh();
     updateOutline();
   },
   updatePlotState(id, presentation) {
@@ -1814,15 +1853,12 @@ window.sciview = {
         if (style) Object.assign(curve, style);
       }
     }
-    const card = cards.get(id);
-    if (card) {
-      card.refresh();
-    }
+    for (const card of liveCards) if (card.id === id) card.refresh();
     updateOutline();
   },
-  addPlot(id) {
+  addPlot(id, after = null) {
     try {
-      insertPlotAtSelection(id);
+      insertPlotAtSelection(id, after);
     } catch (error) {
       bridge.failed(String(error));
     }
@@ -1867,7 +1903,7 @@ function configureShell() {
   document.getElementById('outline-heading').textContent = strings.outline_heading;
   document.getElementById('empty-state-intro').textContent = strings.empty_intro;
   configureEmptyAction('write', 'note', strings.empty_write, strings.empty_write_detail);
-  configureEmptyAction('plot', 'plot', strings.empty_insert_result, strings.empty_plot_unavailable);
+  configureEmptyAction('plot', 'plot', strings.empty_insert_result, strings.empty_plot_detail);
   configureEmptyAction('image', 'image', strings.empty_add_image, strings.empty_add_image_detail);
   setIcon(document.querySelector('[data-action="new"]'), 'new_file', strings.new);
   setIcon(document.querySelector('[data-action="open"]'), 'open_file', strings.open);
@@ -1883,7 +1919,15 @@ function configureShell() {
     window.sciview.toggleOutline(visible);
   });
   emptyState.querySelector('[data-empty-action="write"]').addEventListener('click', focusEditor);
-  emptyState.querySelector('[data-empty-action="plot"]').addEventListener('click', () => bridge.latest());
+  emptyState.querySelector('[data-empty-action="plot"]').addEventListener('click', () => bridge.insertWaterfall());
+  // The one plot there is to insert; a menu when there is a second kind.
+  const insertWaterfall = document.querySelector('[data-action="insert-waterfall"]');
+  insertWaterfall.append(iconElement('plot'), htmlElement('span', '', strings.insert_waterfall));
+  insertWaterfall.title = strings.insert_waterfall;
+  insertWaterfall.setAttribute('aria-label', strings.insert_waterfall);
+  // The press leaves the caret where the figure will go.
+  insertWaterfall.addEventListener('mousedown', event => event.preventDefault());
+  insertWaterfall.addEventListener('click', () => bridge.insertWaterfall());
   emptyState.querySelector('[data-empty-action="image"]').addEventListener('click', insertImageAtSelection);
   document.getElementById('save-button').addEventListener('click', () => bridge.saveDocument());
   document.querySelector('[data-action="new"]').addEventListener('click', () => bridge.newDocument());
@@ -1974,7 +2018,7 @@ new QWebChannel(qt.webChannelTransport, async channel => {
           icon: plotIcon,
           onRun: ctx => {
             ctx.get(commandsCtx).call(clearTextInCurrentBlockCommand.key);
-            bridge.latest();
+            bridge.insertWaterfall();
           },
         }),
       },
@@ -1985,7 +2029,7 @@ new QWebChannel(qt.webChannelTransport, async channel => {
   // coalesce it. Saves and snapshots read the editor directly through flush().
   let syncTimer = 0;
   editor.config(ctx => {
-    ctx.get(listenerCtx).updated((ctx, doc) => {
+    ctx.get(listenerCtx).updated((_ctx, doc) => {
       updateEmptyState(doc);
       if (suppress) {
         updateOutline();
@@ -1993,7 +2037,9 @@ new QWebChannel(qt.webChannelTransport, async channel => {
       }
       clearTimeout(syncTimer);
       syncTimer = setTimeout(() => {
-        bridge.changed(ctx.get(serializerCtx)(doc));
+        // Report the document as it is now: the one this timer was armed for may be older than a
+        // save, or belong to a notebook that has since been replaced.
+        bridge.changed(flush());
         updateOutline();
       }, 250);
     });

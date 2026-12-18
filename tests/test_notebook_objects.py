@@ -1,6 +1,7 @@
 """Reduction and Transform results as reusable, persisted notebook objects."""
 
 import os
+from copy import deepcopy
 from io import BytesIO
 from types import SimpleNamespace
 
@@ -424,7 +425,7 @@ def test_processing_tabs_insert_results_into_notebook_and_reopen(tmp_path, monke
         wait_until(lambda: results._inline_selected_object == image_key)
         assert results._active_object is None
 
-        # Changed inputs mark dependent figures; Update recomputes each figure in place.
+        # Changed tab settings mark dependent maps for Update; curve figures keep their own settings.
         import sciview.processing.waterfall as waterfall
         from sciview.processing.reduction import ReductionBackend, ReductionResult
         from sciview.processing.scientific_labels import reduction_axis_labels
@@ -445,33 +446,28 @@ def test_processing_tabs_insert_results_into_notebook_and_reopen(tmp_path, monke
             )
 
         monkeypatch.setattr(ReductionBackend, "run", reduce_image)
-        assert curve_key in results.notebook.stale
-        assert image_key not in results.notebook.stale
+        assert not results.notebook.stale
         window.publish_shared_mask(np.zeros(image.shape, dtype=bool))
-        assert {curve_key, image_key} <= results.notebook.stale
+        reduction._operation_param_widgets["circular_average"]["bins_relative"].setValue(2.0)
+        assert results.notebook.stale == {image_key}
         wait_until(lambda: not read_editor_value(
             results.notebook.page,
-            f"document.querySelector('.plot-card[data-object-id=\"{curve_key}\"] .plot-update').hidden",
+            f"document.querySelector('.plot-card[data-object-id=\"{image_key}\"] .plot-update').hidden",
         ))
-        assert not results.update_button.isVisible()
-        results.notebook.bridge.updateFigure(curve_key)
-        wait_until(lambda: results._worker is None)
-        wait_until(lambda: curve_key not in results.notebook.stale)
-        assert results.notebook.document.objects[curve_key] is curve_object
-        assert len(results.notebook.document.objects) == 2
-        np.testing.assert_array_equal(curve_object.curves[0].y, [7, 9, 8])
-        assert curve_object.provenance["calibration"]["beam_x"] == 15.5
-        assert curve_object.provenance["mask"]["excluded_pixels"] == 0
-        assert reductions[-1].metadata["source_path"] == str(image_path)
-        assert curve_object.title == "Circular Average 1"
-        assert curve_object.state.curve_styles[0].color == window.plot_style.line_color
-        assert results._active_object == curve_key
-        assert results._latest_run is None
-        assert results.notebook.dirty
-        wait_until(lambda: read_editor_value(
+        assert read_editor_value(
             results.notebook.page,
             f"document.querySelector('.plot-card[data-object-id=\"{curve_key}\"] .plot-update').hidden",
-        ))
+        )
+        # A single curve handed over from Reduction carries no working inputs: it is described, not recomputed.
+        curve_values = curve_object.curves[0].y.copy()
+        curve_provenance = deepcopy(curve_object.provenance)
+        assert "processing" not in results.notebook.object_payload()[curve_key]
+        assert not reductions
+        assert results.notebook.document.objects[curve_key] is curve_object
+        assert len(results.notebook.document.objects) == 2
+        np.testing.assert_array_equal(curve_object.curves[0].y, curve_values)
+        assert curve_object.provenance == curve_provenance
+        assert curve_object.title == "Circular Average 1"
         updated_result = TransformResult(
             "q_image", transform_result.image * 2, transform_result.x_axis, transform_result.y_axis,
             transform_result.x_label, transform_result.y_label, dict(transform_result.metadata),
@@ -490,6 +486,15 @@ def test_processing_tabs_insert_results_into_notebook_and_reopen(tmp_path, monke
         assert image_object.provenance["mask"]["excluded_pixels"] == 0
         assert image_object.state.vmin == 10.0
         wait_until(lambda: read_editor_value(results.notebook.page, image_query) != previous_bitmap)
+        map_update_hidden = f"document.querySelector('.plot-card[data-object-id=\"{image_key}\"] .plot-update').hidden"
+        wait_until(lambda: read_editor_value(results.notebook.page, map_update_hidden))
+        # A Transform setting marks the map again, and only the map.
+        transform.q_bins_relative_spin.setValue(transform.q_bins_relative_spin.value() + 0.5)
+        assert results.notebook.stale == {image_key}
+        wait_until(lambda: not read_editor_value(results.notebook.page, map_update_hidden))
+        results.notebook.bridge.updateFigure(image_key)
+        assert not results.notebook.stale
+        wait_until(lambda: read_editor_value(results.notebook.page, map_update_hidden))
 
         bridge = results.notebook.bridge
         bridge.setPlotControl(image_key, "colormap", "plasma")

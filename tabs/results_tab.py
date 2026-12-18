@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 from html import escape
 from pathlib import Path
 from threading import Event
+from typing import NamedTuple
 
 import numpy as np
 import pyqtgraph as pg
@@ -15,12 +16,13 @@ from PyQt6.QtGui import QBrush, QColor, QIcon, QKeySequence, QPixmap, QShortcut
 from PyQt6.QtWidgets import (
     QApplication, QColorDialog, QComboBox, QFormLayout, QFrame, QGroupBox, QLayout,
     QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QProgressBar,
-    QPushButton, QScrollArea, QSizePolicy, QSlider, QSplitter, QStackedWidget,
+    QPushButton, QScrollArea, QSizePolicy, QSlider, QSplitter, QStackedWidget, QInputDialog,
     QVBoxLayout, QWidget,
 )
 
 from sciview.interfaces.text import tr
 from sciview.interfaces.stable_qt.widgets.colormap_items import show_colormap_previews
+from sciview.interfaces.stable_qt.widgets.figure_inputs import problem_text
 from sciview.interfaces.stable_qt.widgets.image_viewer import ImageViewer
 from sciview.interfaces.stable_qt.widgets.notebook_editor import NotebookEditor
 from sciview.interfaces.stable_qt.widgets.viewer_tools import (
@@ -29,11 +31,15 @@ from sciview.interfaces.stable_qt.widgets.viewer_tools import (
 from sciview.interfaces.theme.app_style import (
     AppStyle, apply_emphasis_button_style, apply_toolbar_text_button_style, setup_splitter_layout,
 )
+from sciview.processing.figure_processing import (
+    DEFAULT_VALUES, METHODS, AvailableInputs, CalibrationInput, FigureProcessing, MaskInput,
+    ProcessingBlocked, WaterfallInputs,
+)
 from sciview.processing.notebook_results import refresh_image_figure
 from sciview.processing.waterfall import (
     WaterfallCurve, WaterfallInputError, WaterfallRequest, WaterfallRun,
-    export_waterfall, load_waterfall_image, run_waterfall, snapshot_waterfall,
-    notebook_waterfall, notebook_waterfall_run, refresh_waterfall,
+    export_waterfall, failure_reason, load_waterfall_image, run_waterfall,
+    notebook_waterfall_run, refresh_waterfall,
 )
 from sciview.core.notebook import (
     CurveFigure, CurveStyle, FigureMetadata, ImageFigure, PlotState, ScientificObject,
@@ -53,34 +59,6 @@ class CurveMark:
     label: pg.TextItem
 
 
-class WaterfallWorker(QThread):
-    curve_ready = pyqtSignal(object)
-    completed = pyqtSignal(object)
-    failed = pyqtSignal(str)
-
-    def __init__(self, request: WaterfallRequest):
-        super().__init__(QApplication.instance())
-        self.request = request
-        self._cancel = Event()
-        self.setObjectName("waterfall-processing")
-        self.finished.connect(self.deleteLater)
-
-    def cancel(self):
-        self._cancel.set()
-
-    def run(self):
-        try:
-            result = run_waterfall(
-                self.request, cancelled=self._cancel.is_set,
-                on_curve=self.curve_ready.emit,
-            )
-        except Exception as exc:
-            logger.exception("Waterfall job failed")
-            self.failed.emit(str(exc))
-        else:
-            self.completed.emit(result)
-
-
 class ResultsTab(QWidget):
     """Own plot interaction; scientific requests and results remain backend values."""
 
@@ -88,12 +66,8 @@ class ResultsTab(QWidget):
         super().__init__()
         self.parent_app = parent_app
         self._paths: tuple[str, ...] = ()
-        self._requested_paths: tuple[str, ...] = ()
         self._run: WaterfallRun | None = None
-        self._worker: WaterfallWorker | None = None
-        self._next_request: WaterfallRequest | None = None
-        self._queued_settings_changed = False
-        self._settings_changed = False
+
         self._lines: dict[int, pg.PlotDataItem] = {}
         self._marks: list[CurveMark] = []
         self._items: dict[int, QListWidgetItem] = {}
@@ -110,18 +84,13 @@ class ResultsTab(QWidget):
         self._closing = False
         self._active_object: str | None = None
         self._inline_selected_object: str | None = None
-        self._latest_run: WaterfallRun | None = None
-        self._latest_state: PlotState | None = None
         self._restoring = False
-        self._insert_pending_run: WaterfallRun | None = None
-        self._update_target: str | None = None
-        self._finished_update = False
-        self._retry_pending = False
         self._restore_notebook_path: str | None = None
         self._notebook_timer = QTimer(self)
         self._notebook_timer.setSingleShot(True)
         self._notebook_timer.setInterval(200)
         self._notebook_timer.timeout.connect(self._sync_notebook_plot)
+
         self._build_ui()
         self.view_box.sigRangeChanged.connect(self._schedule_notebook_update)
         self._mouse_proxy = pg.SignalProxy(
@@ -164,24 +133,6 @@ class ResultsTab(QWidget):
         self.settings_label.setToolTip(tr("results.settings.tooltip"))
         heading_layout.addWidget(self.settings_label)
         header.addWidget(heading, 1)
-        self.latest_button = QPushButton(tr("notebook.latest"))
-        apply_toolbar_text_button_style(self.latest_button)
-        self.latest_button.hide()
-        self.latest_button.clicked.connect(self._show_latest)
-        header.addWidget(self.latest_button)
-        self.update_button = QPushButton(tr("results.recalculate"))
-        apply_toolbar_text_button_style(self.update_button)
-        self.update_button.setEnabled(False)
-        self.update_button.setToolTip(tr("results.recalculate.tooltip"))
-        self.update_button.clicked.connect(self._recalculate)
-        self.update_button.hide()
-        header.addWidget(self.update_button)
-        self.add_notebook_button = QPushButton(tr("notebook.add"))
-        apply_emphasis_button_style(self.add_notebook_button)
-        self.add_notebook_button.setEnabled(False)
-        self.add_notebook_button.hide()
-        self.add_notebook_button.clicked.connect(self._add_to_notebook)
-        header.addWidget(self.add_notebook_button)
         self.export_button = QPushButton(tr("results.export"))
         apply_toolbar_text_button_style(self.export_button)
         self.export_menu = QMenu(self.export_button)
@@ -204,11 +155,7 @@ class ResultsTab(QWidget):
         self.fix_button.clicked.connect(self._open_issue_settings)
         issue_row.addWidget(self.fix_button)
         self.issue_container.hide()
-        feedback_row = QHBoxLayout()
-        feedback_row.addWidget(self.issue_container, 1)
-        feedback_row.addStretch(1)
-        feedback_row.addWidget(self.update_button)
-        self._root_layout.insertLayout(0, feedback_row)
+        self._root_layout.insertWidget(0, self.issue_container)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         self.explorer_splitter = splitter
@@ -382,16 +329,12 @@ class ResultsTab(QWidget):
         self.progress = QProgressBar()
         self.progress.hide()
         progress_row.addWidget(self.progress, 1)
-        self.cancel_button = QPushButton(tr("results.cancel"))
-        self.cancel_button.clicked.connect(self._cancel)
-        self.cancel_button.hide()
-        progress_row.addWidget(self.cancel_button)
         self._root_layout.addLayout(progress_row)
         self.notebook = NotebookEditor(self.parent_app)
-        self.notebook.ready.connect(self._update_notebook_action)
         self.notebook.ready.connect(lambda: QTimer.singleShot(0, self._notebook_ready))
-        self.notebook.insert_latest_requested.connect(self._insert_latest_notebook_plot)
+        self.notebook.insert_waterfall_requested.connect(self.insert_waterfall)
         self.notebook.update_requested.connect(self.update_figure)
+        self.notebook.open_origin_requested.connect(self.open_figure_origin)
         self.notebook.plot_selection_changed.connect(self._notebook_plot_selected)
         self.notebook.curve_hovered.connect(self._notebook_curve_hovered)
         self.notebook.curve_selected.connect(self._notebook_curve_selected)
@@ -419,21 +362,6 @@ class ResultsTab(QWidget):
             self.explorer_splitter.addWidget(self.source_panel)
             self.source_panel.show()
         self.workspace.setCurrentWidget(page)
-        self._refresh_update_button()
-
-    def _run_incomplete(self) -> bool:
-        return self._run is None or self._run.cancelled or len(self._run.curves) < len(self._paths) or any(
-            curve.result is None for curve in self._run.curves
-        )
-
-    def _refresh_update_button(self):
-        """The corner action serves the unlinked latest run; linked figures update from their own card."""
-        if self._worker is not None or not self._paths:
-            self.update_button.setVisible(False)
-        elif self.workspace.currentWidget() is self.explorer:
-            self.update_button.setVisible(self._settings_changed or self._run_incomplete())
-        else:
-            self.update_button.setVisible(self._retry_pending)
 
     def _show_input_issue(self, exc: WaterfallInputError):
         self._issue_destination = exc.destination
@@ -441,76 +369,59 @@ class ResultsTab(QWidget):
         self.fix_button.setText(tr(f"results.open.{exc.destination}"))
         self.fix_button.show()
 
-    def explore(self, paths: tuple[str, ...]):
-        if self._closing:
-            return
-        self._show_workspace_page(self.notebook_workspace)
-        self._requested_paths = tuple(paths)
-        try:
-            reduction_tab = self.parent_app.processing_tab("reduction")
-            request = snapshot_waterfall(tuple(paths), reduction_tab.build_waterfall_request())
-        except WaterfallInputError as exc:
-            if self._run is None:
-                self._paths = tuple(paths)
-                self.update_button.setEnabled(True)
-            self._retry_pending = True
-            self._show_input_issue(exc)
-            self._refresh_update_button()
-            return
-        except Exception as exc:
-            self.parent_app.report_error(tr("results.failed", error=str(exc)), exc)
-            self._set_issue_message(tr("results.failed", error=str(exc)))
-            return
-        self._set_issue_message("")
-        self.fix_button.hide()
-        if self._worker is not None:
-            self._next_request = request
-            self._queued_settings_changed = False
-            self._cancel()
-            return
-        self._start(request)
+    def explore(self, paths):
+        self.parent_app.explore_waterfall(paths)
 
-    def _recalculate(self):
-        if self._active_object in self.notebook.document.objects:
-            self.update_figure(self._active_object)
-        else:
-            self.explore(self._requested_paths)
+    def insert_waterfall(self):
+        self.parent_app.explore_waterfall(None)
 
     def update_figure(self, key: str):
-        """Recompute one figure's own sources with the current settings and replace it in place."""
+        """Inspect curve evidence or refresh a map from Transform."""
         if self._closing:
-            return
-        if self._worker is not None:
-            self.parent_app.show_status(tr("notebook.processing"))
             return
         plot = self.notebook.document.objects.get(key)
         if plot is None:
             self.notebook._error(tr("notebook.missing_object"))
+            return
+        if isinstance(plot, CurveFigure):
+            self.open_figure_origin(key)
             return
         if not self._sync_notebook_plot():
             return
         if isinstance(plot, ImageFigure):
             self._update_image_figure(key, plot)
             return
-        if not isinstance(plot, CurveFigure):
-            self._set_issue_message(tr("results.update_unsupported"))
-            return
+        self._set_issue_message(tr("results.update_unsupported"))
+
+    def _link_explorer(self, key: str, plot: CurveFigure) -> bool:
+        """Mirror one curve figure in the hidden explorer, or leave the explorer linked to nothing.
+
+        The explorer writes its state back to ``_active_object``, so that names a figure only
+        while the explorer shows that figure. A figure whose saved record cannot be turned
+        into a display run stays in the document as it is.
+        """
         try:
-            reduction_tab = self.parent_app.processing_tab("reduction")
-            request = snapshot_waterfall(tuple(plot.sources), reduction_tab.build_waterfall_request())
-        except WaterfallInputError as exc:
-            self._show_input_issue(exc)
-            return
-        except Exception as exc:
-            self.parent_app.report_error(tr("results.failed", error=str(exc)), exc)
-            self._set_issue_message(tr("results.failed", error=str(exc)))
-            return
+            run = notebook_waterfall_run(plot)
+            self._active_object = key
+            self._restore_plot(run, plot.state)
+        except Exception:
+            logger.exception("Notebook figure %s cannot be shown in the curve explorer", key)
+            self._active_object = None
+            self._forget_explorer_run()
+            self.parent_app.show_status(tr("notebook.figure_unlinked"))
+            return False
+        return True
+
+    def _forget_explorer_run(self):
+        """Drop a run that belongs to no figure of this document, so the explorer cannot show or export it."""
+        self._run = None
+        self._showing_current_run = False
+        self._pending_curves.clear()
+        self._lines.clear()
+        self.plot.clear()
+        self._clear_marks()
         self._set_issue_message("")
-        self.fix_button.hide()
-        self._requested_paths = tuple(plot.sources)
-        self._update_target = key
-        if not self._start(request):
-            self._update_target = None
+        self.export_button.setEnabled(False)
 
     def _update_image_figure(self, key: str, plot: ImageFigure):
         try:
@@ -524,72 +435,14 @@ class ResultsTab(QWidget):
             self._show_input_issue(exc)
             return
         except Exception as exc:
-            self.parent_app.report_error(tr("results.failed", error=str(exc)), exc)
-            self._set_issue_message(tr("results.failed", error=str(exc)))
+            reason = failure_reason(exc)
+            self.parent_app.report_error(tr("results.failed", error=reason), exc)
+            self._set_issue_message(tr("results.failed", error=reason))
             return
         self._set_issue_message("")
-        self.fix_button.hide()
         self.notebook.set_stale(key, False)
         self.notebook.set_dirty()
         self.notebook.update_objects()
-
-    def _start(self, request: WaterfallRequest) -> bool:
-        if not self._sync_notebook_plot():
-            return False
-        self._retry_pending = False
-        self._active_object = None
-        self._insert_pending_run = None
-        self.latest_button.hide()
-        self.add_notebook_button.setEnabled(False)
-        self._set_hovered_curve(None)
-        self._clear_marks()
-        if self._paths != request.paths:
-            self._initialize_spacing = True
-            self._curve_styles.clear()
-            self._default_line_style = "solid"
-            self._default_line_width = None
-        self._hidden_paths.intersection_update(request.paths)
-        self._paths = request.paths
-        self._run = WaterfallRun(request)
-        self._settings_changed = False
-        self.update_button.setText(tr("results.recalculate"))
-        self.update_button.hide()
-        self._showing_current_run = False
-        self._pending_curves.clear()
-        self.curve_search.clear()
-        self.curve_list.clear()
-        self._items.clear()
-        for index, path in enumerate(self._paths):
-            item = QListWidgetItem(tr("results.pending", name=Path(path).name))
-            item.setData(Qt.ItemDataRole.UserRole, index)
-            item.setToolTip(path)
-            item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
-            self.curve_list.addItem(item)
-            self._items[index] = item
-        self.title.setText(tr("results.collection", count=len(request.paths)))
-        self._show_processing_settings(request)
-        self.update_button.setEnabled(False)
-        self.export_button.setEnabled(False)
-        self.save_plot_action.setEnabled(False)
-        self.export_curves_action.setEnabled(False)
-        self.source_button.setEnabled(False)
-        self.progress.setRange(0, len(request.paths))
-        self.progress.setValue(0)
-        self.progress.setFormat(tr("results.progress"))
-        self.progress.show()
-        self.cancel_button.setEnabled(True)
-        self.cancel_button.setText(tr("results.cancel"))
-        self.cancel_button.show()
-        self._set_issue_message(tr("results.previous") if self._lines else "")
-        worker = WaterfallWorker(request)
-        self._worker = worker
-        worker.curve_ready.connect(self._receive_curve)
-        worker.completed.connect(self._processed)
-        worker.failed.connect(self._failed)
-        worker.finished.connect(self._finished)
-        worker.start()
-        self._update_notebook_action()
-        return True
 
     def _show_processing_settings(self, request: WaterfallRequest):
         self.settings_label.setText(tr(
@@ -672,93 +525,18 @@ class ResultsTab(QWidget):
             self.plot.clear()
             self._clear_marks()
             self._showing_current_run = True
-        good = sum(curve.result is not None for curve in run.curves)
+        good = any(curve.result is not None for curve in run.curves)
         self.progress.setValue(len(run.curves))
-        status_id = "results.cancelled" if run.cancelled else (
-            "results.incomplete" if good < len(run.request.paths) else "results.complete"
-        )
-        if not self._restoring:
-            self._set_issue_message(tr(status_id, good=good, total=len(run.request.paths)))
-        self.export_button.setEnabled(good > 0)
-        self.save_plot_action.setEnabled(good > 0)
-        self.export_curves_action.setEnabled(good > 0)
+        # The outcome is reported once, beside the figure the job belongs to.
+        self.export_button.setEnabled(good)
+        self.save_plot_action.setEnabled(good)
+        self.export_curves_action.setEnabled(good)
         self._draw()
-
-    def _failed(self, message):
-        self._insert_pending_run = None
-        self._update_target = None
-        self._set_issue_message(tr("results.failed", error=message))
-        self.parent_app.report_error(message)
-
-    def _finished(self):
-        self._worker = None
-        if self._closing:
-            return
-        self.cancel_button.hide()
-        self.progress.hide()
-        self.update_button.setEnabled(bool(self._paths))
-        self._refresh_update_button()
-        request = self._next_request
-        stale = self._queued_settings_changed
-        self._next_request = None
-        self._queued_settings_changed = False
-        if request is not None:
-            self._start(request)
-            if stale:
-                self.mark_settings_changed("reduction")
-        else:
-            # An in-place update belongs to its figure; it is not a new insertable result.
-            if not self._finished_update:
-                self._latest_run = self._run if self._run and any(curve.result is not None for curve in self._run.curves) else None
-                self._latest_state = self._plot_state()
-            self._finished_update = False
-            self._insert_completed_notebook_plot()
-            self._update_notebook_action()
-
-    def _processed(self, run: WaterfallRun):
-        self._completed(run)
-        key, self._update_target = self._update_target, None
-        if key is None:
-            self._insert_pending_run = run if any(curve.result is not None for curve in run.curves) else None
-            return
-        self._insert_pending_run = None
-        plot = self.notebook.document.objects.get(key)
-        if plot is None:
-            return
-        try:
-            refresh_waterfall(plot, run)
-        except ValueError:
-            good = sum(curve.result is not None for curve in run.curves)
-            self._set_issue_message(tr("results.update_kept", good=good, total=len(run.request.paths)))
-            return
-        self.notebook.set_stale(key, False)
-        self._finished_update = True
-        self._active_object = key
-        self._restore_plot(notebook_waterfall_run(plot), plot.state)
-        self.notebook.set_dirty()
-        self.notebook.update_objects()
-        self._set_issue_message("")
-
-    def _insert_completed_notebook_plot(self):
-        run = self._insert_pending_run
-        if run is None or self._worker is not None or not self.notebook.editor_ready:
-            return
-        self._insert_pending_run = None
-        try:
-            plot = self._create_notebook_plot(run, self._plot_state())
-            self._active_object = plot.id
-            self._inline_selected_object = None
-            self._show_workspace_page(self.notebook_workspace)
-            if not run.cancelled and all(curve.result is not None for curve in run.curves):
-                self._set_issue_message("")
-        except Exception as exc:
-            self.notebook._error(str(exc))
 
     def _notebook_ready(self):
         if self._restore_notebook_path:
             path, self._restore_notebook_path = self._restore_notebook_path, None
             self.notebook.open_document(path)
-        self._insert_completed_notebook_plot()
 
     def get_session_state(self) -> dict:
         path = self.notebook.document.path
@@ -773,42 +551,25 @@ class ResultsTab(QWidget):
         else:
             self._restore_notebook_path = path
 
-    def _cancel(self):
-        if self._worker is not None:
-            self._worker.cancel()
-            self.cancel_button.setText(tr("results.cancelling"))
-            self.cancel_button.setEnabled(False)
-
     @staticmethod
     def _figure_affected(plot: ScientificObject, kind: str) -> bool:
-        if kind == "reduction":
-            return isinstance(plot, CurveFigure)
+        """Only maps follow the tabs; a curve figure keeps its meaning until its own Update."""
+        if not isinstance(plot, ImageFigure) or kind == "reduction":
+            return False
         if kind == "transform":
-            return isinstance(plot, ImageFigure)
+            return True
         source = plot.provenance.get("mask_source" if kind == "mask_editing" else "calibration_source")
         return source in {"From mask tab", "From calibration tab"}
 
     def mark_settings_changed(self, kind: str):
+        """A curve snapshot never follows changes in a processing tab."""
         for key, plot in self.notebook.document.objects.items():
             if self._figure_affected(plot, kind):
                 self.notebook.set_stale(key, True)
-        if not self._paths or kind == "transform":
-            return
-        request = self._next_request or (self._run.request if self._run is not None else None)
-        if request is not None and kind != "reduction":
-            source = request.provenance.get(
-                "mask_source" if kind == "mask_editing" else "calibration_source",
-            )
-            if source not in {"From mask tab", "From calibration tab"}:
-                return
-        self._settings_changed = True
-        if self._next_request is not None:
-            self._queued_settings_changed = True
-        self.update_button.setText(tr("results.recalculate_changed"))
-        self.update_button.setEnabled(self._worker is None and bool(self._paths))
-        self._refresh_update_button()
 
     def _set_issue_message(self, message: str):
+        # The fix action belongs to one input issue; _show_input_issue shows it again after this.
+        self.fix_button.hide()
         self.issue_label.setText(message)
         self.issue_container.setVisible(bool(message))
 
@@ -1259,29 +1020,16 @@ class ResultsTab(QWidget):
         self._closing = True
         self._notebook_timer.stop()
         self._redraw_timer.stop()
-        self._next_request = None
-        if self._worker is not None:
-            self._worker.cancel()
         super().closeEvent(event)
 
     def confirm_close(self) -> bool:
         return self._closing or self.notebook.confirm_discard()
 
-    def _update_notebook_action(self):
-        available = (
-            self.notebook.editor_ready and self._worker is None and self._run is not None
-            and any(curve.result is not None for curve in self._run.curves)
-        )
-        can_add = available and self._active_object is None
-        self.add_notebook_button.setEnabled(can_add)
-        self.add_notebook_button.setVisible(can_add)
-        self.notebook.set_latest_available(self._latest_run is not None)
-
     def _compose_notebook(self):
         if self._sync_notebook_plot():
             self._show_workspace_page(self.notebook_workspace)
 
-    def add_scientific_object(self, scientific_object: ScientificObject) -> None:
+    def add_scientific_object(self, scientific_object: ScientificObject, *, after: str | None = None) -> None:
         """Insert a result produced elsewhere; the notebook numbers it like its own figures."""
         if not self._sync_notebook_plot():
             raise RuntimeError(tr("notebook.processing"))
@@ -1289,9 +1037,14 @@ class ResultsTab(QWidget):
             "notebook.figure_number", name=scientific_object.title,
             number=len(self.notebook.document.objects) + 1,
         )
-        self.notebook.add_object(scientific_object)
+        self.notebook.add_object(scientific_object, after=after)
         self._inline_selected_object = None
         self._show_workspace_page(self.notebook_workspace)
+
+    def open_figure_origin(self, key: str):
+        plot = self.notebook.document.objects.get(key)
+        if isinstance(plot, CurveFigure):
+            self.parent_app.explore_waterfall(figure=plot)
 
     def _view_is_home(self) -> bool:
         """True while the view still shows the run's own framing rather than a pan/zoom."""
@@ -1322,51 +1075,11 @@ class ResultsTab(QWidget):
             default_line_width=self._default_line_width,
         )
 
-    def _add_to_notebook(self):
-        if self._run is None or self._worker is not None:
-            return
-        try:
-            plot = self._create_notebook_plot(self._run, self._plot_state())
-            self._active_object = plot.id
-            self.latest_button.show()
-            self.title.setText(tr("notebook.exploring", title=plot.title))
-            self._update_notebook_action()
-            self._compose_notebook()
-        except Exception as exc:
-            self.notebook._error(str(exc))
-
-    def _create_notebook_plot(self, run: WaterfallRun, state: PlotState) -> CurveFigure:
-        plot = notebook_waterfall(run, state, tr(
-            "notebook.figure_number", name=tr("results.waterfall"),
-            number=len(self.notebook.document.objects) + 1,
-        ))
-        self.notebook.add_object(plot)
-        return plot
-
-    def _insert_latest_notebook_plot(self):
-        if self._worker is not None:
-            self.parent_app.show_status(tr("notebook.processing"))
-            return
-        run = self._latest_run
-        state = self._latest_state
-        if run is None and self._active_object is None and self._run is not None:
-            run, state = self._run, self._plot_state()
-        if run is None:
-            self.parent_app.show_status(tr("results.empty"))
-            return
-        try:
-            self._create_notebook_plot(run, state or PlotState())
-        except Exception as exc:
-            self.notebook._error(str(exc))
-
     def _schedule_notebook_update(self, *_args):
         if not self._restoring and self._active_object is not None:
             self._notebook_timer.start()
 
     def _notebook_plot_selected(self, key: str):
-        if self._worker is not None:
-            self._inline_selected_object = key or None
-            return
         if not key:
             if self._active_object is not None and not self._sync_notebook_plot():
                 return
@@ -1376,8 +1089,9 @@ class ResultsTab(QWidget):
         if plot is None:
             self.notebook._error(tr("notebook.missing_object"))
             return
-        if not isinstance(plot, CurveFigure):
-            # Image figures are edited entirely in the document; the curve explorer keeps its state.
+        if not isinstance(plot, CurveFigure) or not plot.curves:
+            # Image figures and a Waterfall that has no curves yet are edited entirely in the
+            # document; the curve explorer keeps its state.
             if self._active_object is not None and not self._sync_notebook_plot():
                 return
             self._inline_selected_object = key
@@ -1385,10 +1099,7 @@ class ResultsTab(QWidget):
         if self._active_object != key:
             if self._active_object is not None and not self._sync_notebook_plot():
                 return
-            if self._active_object is None and self._run is not None:
-                self._latest_run, self._latest_state = self._run, self._plot_state()
-            self._active_object = key
-            self._restore_plot(notebook_waterfall_run(plot), plot.state)
+            self._link_explorer(key, plot)
         self._inline_selected_object = key
 
     def _notebook_curve_hovered(self, key: str, index: int, point_index: int):
@@ -1438,13 +1149,13 @@ class ResultsTab(QWidget):
                 self.notebook.update_plot_state(key)
 
     def _notebook_plot_presentation_changed(self, key: str):
-        if key != self._active_object or self._worker is not None:
+        if key != self._active_object:
             return
         plot = self.notebook.document.objects.get(key)
         if plot is None:
             return
-        self._restore_plot(notebook_waterfall_run(plot), plot.state)
-        self._notebook_timer.start()
+        if self._link_explorer(key, plot):
+            self._notebook_timer.start()
 
     def _sync_notebook_plot(self) -> bool:
         self._notebook_timer.stop()
@@ -1470,7 +1181,7 @@ class ResultsTab(QWidget):
         try:
             self._set_hovered_curve(None)
             self._clear_marks()
-            self._paths = self._requested_paths = run.request.paths
+            self._paths = run.request.paths
             self._hidden_paths = set(state.hidden_sources)
             self._curve_styles = state.curve_styles.copy()
             self._default_line_style = state.default_line_style
@@ -1506,28 +1217,18 @@ class ResultsTab(QWidget):
                 self.curve_list.setCurrentItem(self._items[state.selected_index])
             if state.view_range is not None:
                 self.view_box.setRange(xRange=state.view_range[0], yRange=state.view_range[1], padding=0)
-            self.update_button.setEnabled(bool(self._paths))
-            self.update_button.setText(tr("results.recalculate"))
-            self._update_notebook_action()
         finally:
             self._restoring = False
 
-    def _show_latest(self):
-        if self._worker is not None or self._latest_run is None:
-            return
-        if not self._sync_notebook_plot():
-            return
-        self._active_object = None
-        self._restore_plot(self._latest_run, self._latest_state)
-        self._show_processing_settings(self._latest_run.request)
-        self.title.setText(tr("notebook.latest"))
-        self.latest_button.hide()
-        self._show_workspace_page(self.explorer)
-
     def _document_replaced(self):
         self._notebook_timer.stop()
+        try:
+            self.parent_app.processing_tab("batch").analyses.bind()
+        except (ValueError, AttributeError):
+            pass
+        if self._active_object is not None:
+            # The explorer mirrored a figure of the old document: that display-only run belongs to nothing now.
+            self._forget_explorer_run()
         self._active_object = None
         self._inline_selected_object = None
-        self.latest_button.hide()
-        self._update_notebook_action()
         self._show_workspace_page(self.notebook_workspace)

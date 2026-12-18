@@ -81,6 +81,13 @@ class ReductionResult:
         }
 
 
+def effective_bins_relative(bins_relative: float | None, bins: int) -> float:
+    """Relative binning SciAnalysis receives; derived from ``bins`` when none was set."""
+    if bins_relative is not None:
+        return float(bins_relative)
+    return max(0.1, float(bins) / 100.0)
+
+
 def _coerce_image_array(image: np.ndarray | Any) -> np.ndarray:
     if hasattr(image, "data") and not isinstance(image, np.ndarray):
         image = image.data
@@ -111,6 +118,12 @@ def _angular_span(start_deg: float, end_deg: float) -> float:
 def _angular_midpoint(start_deg: float, end_deg: float) -> float:
     span = _angular_span(start_deg, end_deg)
     return (start_deg + 0.5 * span) % 360.0
+
+
+def scianalysis_sector(start_deg: float, end_deg: float, calibration: Any) -> tuple[float, float]:
+    """Center and full width of a display sector as ``sector_average_q_bin`` receives them."""
+    angle = display_chi_to_scianalysis_sector_chi(_angular_midpoint(start_deg, end_deg), calibration)
+    return float(angle), float(_angular_span(start_deg, end_deg))
 
 
 def _infer_line_angle(line_start: tuple[float, float], line_end: tuple[float, float]) -> float:
@@ -415,7 +428,7 @@ class ReductionBackend:
 
     def _run_scianalysis(self, data_2d: Any, request: ReductionRequest) -> ReductionResult:
         if request.operation == "circular_average":
-            bins_relative = request.bins_relative if request.bins_relative is not None else max(0.1, float(request.bins) / 100.0)
+            bins_relative = effective_bins_relative(request.bins_relative, request.bins)
             line = data_2d.circular_average_q_bin(bins_relative=bins_relative, error=True)
             metadata = {
                 **dict(request.metadata),
@@ -431,9 +444,8 @@ class ReductionBackend:
             start = float(request.angle_start_deg)
             end = float(request.angle_end_deg)
             display_angle = _angular_midpoint(start, end)
-            angle = display_chi_to_scianalysis_sector_chi(display_angle, request.calibration)
-            dangle = _angular_span(start, end)
-            bins_relative = request.bins_relative if request.bins_relative is not None else max(0.1, float(request.bins) / 100.0)
+            angle, dangle = scianalysis_sector(start, end, request.calibration)
+            bins_relative = effective_bins_relative(request.bins_relative, request.bins)
             line = data_2d.sector_average_q_bin(angle=angle, dangle=dangle, bins_relative=bins_relative, error=True)
             metadata = {
                 **dict(request.metadata),

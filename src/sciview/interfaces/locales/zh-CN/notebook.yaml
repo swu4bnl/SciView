@@ -97,8 +97,8 @@ notebook.placeholder:
   text: "撰写笔记，或输入 / 插入内容块…"
   context: "Hint shown only in an empty document."
 notebook.plot_block:
-  text: "瀑布图"
-  context: "Slash-menu entry that inserts the latest scientific waterfall at the active block."
+  text: "分析结果"
+  context: "Notebook navigation to analysis."
 notebook.scientific_group:
   text: "科学内容"
   context: "Block-edit and slash-menu group for SciView scientific objects."
@@ -112,14 +112,11 @@ notebook.empty_write_detail:
   text: "开始输入观察结果或备注。"
   context: "Explains the empty notebook writing action."
 notebook.empty_insert_result:
-  text: "插入结果"
-  context: "Action that inserts the latest available scientific plot."
+  text: "打开分析"
+  context: "Notebook navigation to analysis."
 notebook.empty_plot_detail:
-  text: "将最新瀑布图插入光标位置。"
-  context: "Explains scientific insertion when a processed result is available."
-notebook.empty_plot_unavailable:
-  text: "目前没有可用的已处理瀑布图。"
-  context: "Explains scientific insertion when SciView has no result to add."
+  text: "从批处理选择结果。"
+  context: "Notebook navigation to analysis."
 notebook.empty_add_image:
   text: "添加图像"
   context: "Action that uses the native editor image insertion workflow."
@@ -143,12 +140,6 @@ notebook.save:
 notebook.save_as:
   text: "另存为"
   context: "Save the notebook under a different filename."
-notebook.add:
-  text: "添加到笔记本"
-  context: "Insert the displayed waterfall as a linked document card."
-notebook.latest:
-  text: "最新结果"
-  context: "Native explorer is not editing a saved notebook object."
 notebook.figure_number:
   text: "{name} {number}"
   context: "Default title of an inserted scientific figure: its result name followed by its ordinal in the document."
@@ -196,11 +187,6 @@ notebook.intensity:
 notebook.hover_map:
   text: "将鼠标移到强度图上查看数值"
   context: "Idle coordinate readout below an intensity-map figure."
-notebook.exploring:
-  text: "正在浏览：{title}"
-  context: "Native plot adjustments update the identified notebook card."
-  placeholders:
-    title: "Notebook plot title."
 notebook.heading:
   text: "标题"
   context: "Make the selected document block a heading."
@@ -262,6 +248,20 @@ notebook.unsaved:
 notebook.unsaved_detail:
   text: "是否保存笔记本后继续？"
   context: "Save, discard or cancel the pending action."
+notebook.pending_edits:
+  text: "有更改尚未更新"
+  context: "Title of the question asked before closing or replacing a saved notebook whose figures hold edited inputs that Update has not applied."
+notebook.pending_edits_detail:
+  text: "{figures}：已编辑的输入尚未应用，也不会保存。点击“取消”可返回并更新图形。"
+  context: "Names the figures whose edited inputs would be lost by closing or replacing the notebook; Cancel and Update are button names."
+  placeholders:
+    figures: "Quoted figure titles separated by commas."
+notebook.saved_pending:
+  text: "笔记本已保存：{path}。未包含：{figures} 中已编辑但尚未更新的输入。"
+  context: "Successful notebook save while some figures hold edited inputs that Update has not applied; Update is a button name."
+  placeholders:
+    path: "Saved Markdown file."
+    figures: "Quoted figure titles separated by commas."
 notebook.outline_heading:
   text: "本页内容"
   context: "Heading for the document outline rail."
@@ -381,3 +381,681 @@ notebook.mark:
 notebook.undo_mark:
   text: "撤销标注"
   context: "Remove the most recent figure annotation."
+notebook.processing_section:
+  text: "处理"
+  context: "Side panel of a curve figure, and the button that opens it: method, calibration and mask."
+notebook.processing_changes_waiting:
+  text: "有待应用的更改"
+  context: "Indicator that a figure has edited inputs not yet applied to its curves."
+notebook.processing_reset:
+  text: "重置"
+  context: "Button discarding a figure's waiting input edits without recalculating."
+notebook.processing_reset_hint:
+  text: "将文件和设置恢复为图形当前所用的值，不重新计算。"
+  context: "Tooltip of the button discarding a figure's waiting input edits."
+notebook.processing_update:
+  text: "更新"
+  context: "Button recalculating one figure with the files and settings shown in that figure."
+notebook.processing_update_hint:
+  text: "按此处显示的文件和设置重新计算此图形，并清除其曲线上的标记。不影响其他图形和“积分”选项卡。"
+  context: "Tooltip of the per-figure Update button; marks index samples of the replaced curves; Reduction is the name of the processing tab."
+notebook.processing_running:
+  text: "正在计算…"
+  context: "State shown while a figure's recalculation is running."
+notebook.processing_unavailable:
+  text: "只读 · 无法在此重新计算"
+  context: "Short state label below a curve figure whose inputs cannot be edited in the Notebook."
+notebook.processing_unavailable_reason:
+  text: "此图形可以查看，但无法在此重新计算。它是从“积分”选项卡添加的，或其文件未记录瀑布图所需的校准和掩膜。如需尝试其他设置，请插入新的瀑布图。"
+  context: "Explanation in the Processing panel of a single curve added from Reduction, or of a figure from an older notebook file; Reduction is a tab name and Waterfall the figure type inserted in the Notebook."
+notebook.processing_caption:
+  text: "{operation} · {files} · {parameter} {value}"
+  context: "Status line below a plot naming the calculation that produced the visible curves."
+  placeholders:
+    operation: "Localized reduction operation."
+    files: "Localized source file count."
+    parameter: "Localized name of the binning parameter."
+    value: "Parameter value that produced the curves."
+notebook.processing_caption_plain:
+  text: "{operation} · {files}"
+  context: "Status line below a plot for a calculation without a binning parameter."
+  placeholders:
+    operation: "Localized reduction operation."
+    files: "Localized source file count."
+notebook.processing_file_count:
+  text: "{count} 个文件"
+  context: "Number of source image files of a figure, two or more."
+  placeholders:
+    count: "Number of source files."
+notebook.processing_file_count_one:
+  text: "1 个文件"
+  context: "A figure calculated from a single source image file."
+notebook.processing_mask_none:
+  text: "未应用掩膜"
+  context: "Summary fragment: the calculation used every detector pixel."
+notebook.processing_files:
+  text: "源文件"
+  context: "Row label for the detector image files a figure was calculated from."
+notebook.processing_calibration:
+  text: "校准"
+  context: "Row label for the detector geometry used to calculate a figure."
+notebook.processing_mask:
+  text: "掩膜"
+  context: "Row label for the detector mask used to calculate a figure."
+notebook.processing_sector:
+  text: "扇区角度"
+  context: "Row label for the azimuthal range of a sector average."
+notebook.processing_sector_value:
+  text: "{start}° 至 {end}°"
+  context: "Azimuthal range of a sector average in degrees."
+  placeholders:
+    start: "Start angle in degrees."
+    end: "End angle in degrees."
+notebook.processing_unknown:
+  text: "未知"
+  context: "Value of a processing fact the saved figure does not record."
+notebook.processing_from_calibration_tab:
+  text: "来自“校准”选项卡"
+  context: "Calibration source: the shared calibration of the Calibration tab when the figure was calculated."
+notebook.processing_from_mask_tab:
+  text: "来自“掩膜编辑”选项卡"
+  context: "Mask source: the shared mask of the Mask Editing tab when the figure was calculated."
+notebook.processing_custom_file:
+  text: "自定义文件：{name}"
+  context: "Calibration or mask source loaded from a file in the Reduction tab."
+  placeholders:
+    name: "File name."
+notebook.processing_custom:
+  text: "自定义文件"
+  context: "Calibration or mask source loaded from a file whose name was not recorded."
+notebook.processing_mask_excluded:
+  text: "已应用 · 排除 {count} 个像素"
+  context: "Mask row value with the number of detector pixels left out of the calculation."
+  placeholders:
+    count: "Excluded pixel count."
+notebook.processing_mask_not_applied:
+  text: "未应用"
+  context: "Mask row value when the calculation used every detector pixel."
+notebook.processing_fact:
+  text: "{label}：{value}"
+  context: "One detail line of a processing row, such as a geometry value with its unit."
+  placeholders:
+    label: "Localized name of the fact."
+    value: "Value with unit, or the localized word for unknown."
+notebook.processing_source:
+  text: "来源"
+  context: "Detail label for where a calibration or mask came from."
+notebook.processing_wavelength:
+  text: "波长"
+  context: "Detail label for the X-ray wavelength of the calibration."
+notebook.processing_distance:
+  text: "探测器距离"
+  context: "Detail label for the sample-to-detector distance."
+notebook.processing_beam_center:
+  text: "束心 (x, y)"
+  context: "Detail label for the direct-beam position in detector pixels."
+notebook.processing_pixel_size:
+  text: "像素尺寸"
+  context: "Detail label for the detector pixel size."
+notebook.processing_detector:
+  text: "探测器尺寸"
+  context: "Detail label for the detector dimensions in pixels, width by height."
+notebook.processing_default_value:
+  text: "{value}（默认值）"
+  context: "A parameter value the processing backend derived because none was set explicitly."
+  placeholders:
+    value: "Derived value."
+notebook.processing_busy:
+  text: "另一个图形正在计算。请在其完成后重试。"
+  context: "Refusal shown below a figure when Generate Plot or Update is requested while a different figure's job runs."
+notebook.processing_running_edit:
+  text: "请等待此图形的计算完成后再更改设置。"
+  context: "Refusal of an input edit or reset while that figure is being calculated."
+notebook.processing_cancelled:
+  text: "更新已取消。图形仍显示之前的结果。"
+  context: "Outcome shown below a figure after its recalculation was cancelled."
+notebook.processing_incomplete:
+  text: "更新未应用：{total} 个文件中有 {good} 个处理成功（{name}：{error}）。图形仍显示之前的结果。"
+  context: "Outcome after a recalculation in which some source files failed; names the first failure."
+  placeholders:
+    good: "Successful file count."
+    total: "Requested file count."
+    name: "First failed file name."
+    error: "Backend explanation for that file."
+notebook.processing_failed:
+  text: "更新失败（{error}）。图形仍显示之前的结果。"
+  context: "Outcome after a recalculation could not run or its result was rejected."
+  placeholders:
+    error: "Error details."
+notebook.generate_failed:
+  text: "无法生成图形：{error}"
+  context: "Outcome below a figure whose first calculation could not run or whose result was rejected."
+  placeholders:
+    error: "Error details."
+notebook.generate_cancelled:
+  text: "已取消，未生成图形。"
+  context: "Outcome below a figure whose first calculation was cancelled."
+notebook.generate_incomplete:
+  text: "未生成图形：{total} 个文件中有 {good} 个处理成功（{name}：{error}）。"
+  context: "Outcome below a figure whose first calculation failed for some source files; names the first failure."
+  placeholders:
+    good: "Successful file count."
+    total: "Requested file count."
+    name: "First failed file name."
+    error: "Backend explanation for that file."
+notebook.processing_unknown_field:
+  text: "此选项已不可用，请重新选择。"
+  context: "Shown below a figure when the page asked for a setting, calibration or mask that the figure no longer offers."
+notebook.processing_operation_unknown:
+  text: "未记录计算方式"
+  context: "Stands in for the reduction operation in a figure's summary when the saved figure does not record it."
+notebook.processing_file_count_partial:
+  text: "{total} 个文件中的 {good} 个"
+  context: "Source file count of a figure whose run was cancelled or partly failed: files with a curve out of files requested."
+  placeholders:
+    good: "Number of files that produced a curve."
+    total: "Number of files requested."
+notebook.processing_file_failed:
+  text: "{name} · 失败：{error}"
+  context: "Source file line for a file whose reduction failed, with the reason."
+  placeholders:
+    name: "File name."
+    error: "Short failure reason."
+notebook.processing_file_not_processed:
+  text: "{name} · 未处理"
+  context: "Source file line for a file the run did not reach before it was cancelled."
+  placeholders:
+    name: "File name."
+notebook.processing_calibration_none:
+  text: "未使用 · 像素坐标"
+  context: "Calibration row value for a curve reduced without a calibration, in detector pixel coordinates."
+notebook.processing_points_label:
+  text: "每条曲线点数"
+  context: "Row label for the number of sampled points in each curve of a figure."
+notebook.processing_points:
+  text: "每条曲线 {count} 个点"
+  context: "Status line fragment giving the number of sampled points in each curve."
+  placeholders:
+    count: "Point count, or a range when curves differ."
+notebook.processing_range:
+  text: "{minimum}–{maximum}"
+  context: "Range of point counts when the curves of a figure differ."
+  placeholders:
+    minimum: "Smallest count."
+    maximum: "Largest count."
+notebook.processing_caption_points:
+  text: "{caption} · {points}"
+  context: "Status line below a plot: the calculation followed by the sampling of its curves."
+  placeholders:
+    caption: "Localized calculation summary."
+    points: "Localized points-per-curve text."
+notebook.processing_incomplete_state:
+  text: "不完整 · 点击“更新”将重新计算全部文件"
+  context: "State of a figure inserted from a cancelled or partly failed run; says what its Update button will do."
+notebook.processing_updated:
+  text: "已更新“{title}”：{caption}"
+  context: "Status bar confirmation after a figure's Update succeeded, naming the figure and what it now shows."
+  placeholders:
+    title: "Figure title."
+    caption: "Localized calculation summary with the applied value."
+notebook.figure_unlinked:
+  text: "此图形未记录其计算方式。图形按保存时的状态显示，无法逐条选择其曲线。"
+  context: "Status bar note after selecting a curve figure from an older notebook whose saved record is incomplete."
+notebook.insert_waterfall:
+  text: "分析"
+  context: "Notebook navigation to analysis."
+notebook.panel_data:
+  text: "数据"
+  context: "Side panel of a Waterfall figure, and the button that opens it: the detector image files in curve order."
+notebook.panel_close:
+  text: "关闭面板"
+  context: "Accessible label and tooltip of the button closing a figure's Data or Processing panel."
+notebook.data_add:
+  text: "添加文件…"
+  context: "Button in a figure's Data panel that opens a file dialog for detector images."
+notebook.data_remove:
+  text: "移除"
+  context: "Accessible label and tooltip of the button removing one file from a figure's Data panel."
+notebook.data_move_up:
+  text: "上移"
+  context: "Accessible label and tooltip of the button moving a file earlier in a figure's Data panel; curve order follows."
+notebook.data_move_down:
+  text: "下移"
+  context: "Accessible label and tooltip of the button moving a file later in a figure's Data panel; curve order follows."
+notebook.method:
+  text: "方法"
+  context: "Label of the choice between circular and sector averaging in a figure's Processing panel."
+notebook.input_import:
+  text: "导入…"
+  context: "Button opening a file dialog for a calibration or mask file used by this figure only."
+notebook.input_add_files:
+  text: "添加探测器图像"
+  context: "Title of the file dialog adding detector images to a Waterfall figure."
+notebook.input_image_filter:
+  text: "探测器图像 (*.tif *.tiff);;所有文件 (*)"
+  context: "File filter of the dialog adding detector images to a Waterfall figure; keep the Qt filter syntax."
+notebook.input_load_failed:
+  text: "无法使用该文件：{error}"
+  context: "Shown below a figure when an imported calibration or mask file, or an added image, could not be read."
+  placeholders:
+    error: "Error details."
+notebook.input_beam_x:
+  text: "束心 x (px)"
+  context: "Field for this figure's horizontal direct-beam position in detector pixels."
+notebook.input_beam_y:
+  text: "束心 y (px)"
+  context: "Field for this figure's vertical direct-beam position in detector pixels."
+notebook.input_distance:
+  text: "探测器距离 (m)"
+  context: "Field for this figure's sample-to-detector distance in metres."
+notebook.input_calibration_tab:
+  text: "“校准”选项卡"
+  context: "Name, in a figure's calibration list and caption, of the calibration currently held by the Calibration tab."
+notebook.input_mask_tab:
+  text: "“掩膜编辑”选项卡"
+  context: "Name, in a figure's mask list and caption, of the mask currently held by the Mask Editing tab."
+notebook.input_saved:
+  text: "随此图形保存"
+  context: "Name of a calibration or mask that a figure holds without a recorded file name."
+notebook.input_kept:
+  text: "{name} · 此图形的副本"
+  context: "List entry for a figure's own calibration or mask when the session offers a different one under the same name."
+  placeholders:
+    name: "Name of the calibration or mask."
+notebook.calibration_choose:
+  text: "选择校准…"
+  context: "Empty entry of a figure's calibration list while none is selected."
+notebook.calibration_restore:
+  text: "恢复"
+  context: "Button returning this figure's beam center and distance to the values of the selected calibration."
+notebook.calibration_restore_hint:
+  text: "将束心和距离恢复为所选校准的值。"
+  context: "Tooltip of the Restore button below a figure's calibration fields."
+notebook.mask_none:
+  text: "无掩膜"
+  context: "Empty entry of a figure's mask list while no mask is selected."
+notebook.mask_apply:
+  text: "应用掩膜"
+  context: "Checkbox turning the selected mask off and on for this figure without forgetting it."
+notebook.mask_detail:
+  text: "{width} × {height} px · 排除 {count} 个像素"
+  context: "Identifying line below a figure's mask choice: mask size and how many detector pixels it excludes."
+  placeholders:
+    width: "Mask width in pixels."
+    height: "Mask height in pixels."
+    count: "Excluded pixel count."
+notebook.generate:
+  text: "生成图形"
+  context: "Button running a Waterfall figure's first calculation with the files and settings shown in that figure."
+notebook.generate_hint:
+  text: "按此图形中显示的文件和设置计算曲线。"
+  context: "Tooltip of the Generate Plot button."
+notebook.setup_caption:
+  text: "设置输入，然后生成图形。"
+  context: "Line below a Waterfall figure that has not been calculated; Generate Plot is the button beside it."
+notebook.setup_origin:
+  text: "这些设置仅适用于此图。"
+  context: "A new figure owns its settings."
+
+notebook.detector_check:
+  text: "探测器检查"
+  context: "Heading of the detector image preview showing a figure's beam center, mask and integration region."
+notebook.preview_legend:
+  text: "红色：被掩膜遮挡。变暗：积分区域之外。十字：束心。"
+  context: "Legend below the detector check image."
+notebook.preview_loading:
+  text: "正在绘制探测器检查图…"
+  context: "Shown in place of the detector check image while it is being drawn."
+notebook.preview_share:
+  text: "{name} 中有 {percent}% 的像素参与积分。"
+  context: "Note below the detector check: the share of the selected image inside the integration region and outside the mask."
+  placeholders:
+    percent: "Percentage of detector pixels that take part."
+    name: "File name of the image shown."
+notebook.preview_center_outside:
+  text: "束心位于图像之外。"
+  context: "Added to the detector check note when the cross marking the beam center cannot be drawn."
+notebook.preview_unavailable:
+  text: "无法绘制探测器检查图：{error}"
+  context: "Shown in place of the detector check image when the selected file cannot be read or previewed."
+  placeholders:
+    error: "Error details."
+notebook.sector_truncated:
+  text: "此扇区有一部分跨越后端角度图的 ±180° 边界，该部分不参与积分。“探测器检查”显示实际使用的区域。"
+  context: "Note below the sector angle fields when SciAnalysis will average only part of the requested sector; Detector check is the preview heading."
+notebook.field_applied:
+  text: "图形所用值：{value}"
+  context: "Note beside an edited field giving the value the curves on display were calculated with."
+  placeholders:
+    value: "Applied value, or the localized words for full range or unknown."
+notebook.field_full_range:
+  text: "全范围"
+  context: "Placeholder and applied-value text of an empty optional q limit: nothing is cut off."
+notebook.field_not_a_number:
+  text: "请输入数字。"
+  context: "Short correction beside a field whose typed text is not a finite number."
+notebook.field_out_of_range:
+  text: "请输入 {minimum} 至 {maximum} 之间的值。"
+  context: "Short correction beside a field whose typed number is outside the allowed range."
+  placeholders:
+    minimum: "Smallest allowed value."
+    maximum: "Largest allowed value."
+notebook.file_missing:
+  text: "未找到"
+  context: "Short reason beside a file in a figure's Data panel that no longer exists at its path."
+notebook.file_shape:
+  text: "尺寸不同"
+  context: "Short reason beside a file in a figure's Data panel whose detector size differs from the first readable file."
+notebook.problem_files_none:
+  text: "请先添加探测器图像。"
+  context: "What a Waterfall figure needs before it can run: it has no files. Clicking it opens the Data panel."
+notebook.problem_file_missing:
+  text: "未找到 {name}。请将其移除或重新添加。"
+  context: "What a figure needs before it can run: one of its files no longer exists."
+  placeholders:
+    name: "File name."
+notebook.problem_files_missing:
+  text: "有 {count} 个文件未找到，首个为 {name}。请将其移除或重新添加。"
+  context: "What a figure needs before it can run: several of its files no longer exist."
+  placeholders:
+    count: "Number of missing files."
+    name: "First missing file name."
+notebook.problem_file_shape:
+  text: "{name} 的探测器尺寸与其他文件不同。请将其移除。"
+  context: "What a figure needs before it can run: one file does not match the detector size of the first readable file."
+  placeholders:
+    name: "File name."
+notebook.problem_files_shape:
+  text: "有 {count} 个文件的探测器尺寸与第一个文件不同，首个为 {name}。请将其移除。"
+  context: "What a figure needs before it can run: several files do not match the detector size of the first readable file."
+  placeholders:
+    count: "Number of mismatched files."
+    name: "First mismatched file name."
+notebook.problem_calibration_none:
+  text: "请选择校准。"
+  context: "What a figure needs before it can run: no calibration is selected. Clicking it opens the Processing panel."
+notebook.problem_calibration_shape:
+  text: "校准适用于 {calibration} px 的图像，而这些图像为 {detector} px。请选择其他校准。"
+  context: "What a figure needs before it can run: the calibration states a different detector size from the images."
+  placeholders:
+    calibration: "Detector size the calibration states, width × height."
+    detector: "Size of the selected images, width × height."
+notebook.problem_mask_shape:
+  text: "掩膜为 {mask} px，图像为 {detector} px。请选择其他掩膜或将其关闭。"
+  context: "What a figure needs before it can run: the mask does not fit the selected images."
+  placeholders:
+    mask: "Mask size, width × height."
+    detector: "Size of the selected images, width × height."
+notebook.problem_mask_all:
+  text: "掩膜排除了所有像素。请选择其他掩膜或将其关闭。"
+  context: "What a figure needs before it can run: the mask leaves nothing to integrate."
+notebook.problem_q_order:
+  text: "q 上限必须大于 q 下限。"
+  context: "Short correction beside the q max field when the two q limits are reversed or equal."
+notebook.caption_value:
+  text: "{label} {value}"
+  context: "Caption fragment below a plot: a setting's name followed by the value the curves were calculated with."
+  placeholders:
+    label: "Localized setting name."
+    value: "Applied value."
+notebook.caption_q_range:
+  text: "q {minimum}–{maximum} Å⁻¹"
+  context: "Caption fragment below a plot: both q limits the curves were cut to."
+  placeholders:
+    minimum: "Lower q limit."
+    maximum: "Upper q limit."
+notebook.caption_q_min:
+  text: "q ≥ {minimum} Å⁻¹"
+  context: "Caption fragment below a plot: only a lower q limit was applied."
+  placeholders:
+    minimum: "Lower q limit."
+notebook.caption_q_max:
+  text: "q ≤ {maximum} Å⁻¹"
+  context: "Caption fragment below a plot: only an upper q limit was applied."
+  placeholders:
+    maximum: "Upper q limit."
+notebook.caption_calibration:
+  text: "校准：{name}"
+  context: "Caption fragment below a plot naming the calibration the curves were calculated with."
+  placeholders:
+    name: "Name of the calibration."
+notebook.caption_calibration_adjusted:
+  text: "校准：{name}（已在此调整）"
+  context: "Caption fragment below a plot whose beam center or distance was corrected for this figure only."
+  placeholders:
+    name: "Name of the calibration."
+notebook.caption_mask:
+  text: "掩膜：{name}"
+  context: "Caption fragment below a plot naming the mask the curves were calculated with."
+  placeholders:
+    name: "Name of the mask."
+
+# Figure-to-analysis navigation; existing scientific Qt controls are reused.
+notebook.origin_open:
+  text: "查看分析"
+  context: "Notebook navigation to analysis."
+notebook.origin_heading:
+  text: "{title} · {name}"
+  context: "Notebook figure origin and isolated Reduction workspace."
+  placeholders:
+    title: "Originating Notebook figure title"
+    name: "Detector measurement filename"
+notebook.origin_tab:
+  text: "降维 · {title}"
+  context: "Notebook figure origin and isolated Reduction workspace."
+  placeholders:
+    title: "Originating Notebook figure title"
+notebook.origin_hide:
+  text: "隐藏分析"
+  context: "Notebook figure origin and isolated Reduction workspace."
+notebook.origin_saved_result:
+  text: "已保存的结果。刷新预览将使用此处显示的参数重新计算。"
+  context: "Notebook figure origin and isolated Reduction workspace."
+notebook.origin_add_result:
+  text: "将新结果添加到笔记本"
+  context: "Notebook figure origin and isolated Reduction workspace."
+notebook.origin_document_replaced:
+  text: "原始笔记本已关闭。请重新打开它，然后返回结果。"
+  context: "Notebook figure origin and isolated Reduction workspace."
+notebook.origin_raw_unavailable:
+  text: "可以查看已保存的结果；重新计算需要原始探测器图像。"
+  context: "Notebook figure origin and isolated Reduction workspace."
+notebook.origin_load_failed:
+  text: "已保存的结果仍可查看。无法加载原始探测器图像：{error}"
+  context: "Notebook figure origin and isolated Reduction workspace."
+  placeholders:
+    error: "Reason the original measurement or procedure is unavailable"
+notebook.origin_shape_changed:
+  text: "探测器图像尺寸与已保存结果不一致。"
+  context: "Notebook figure origin and isolated Reduction workspace."
+notebook.origin_unsupported:
+  text: "此图暂不支持在降维中打开。"
+  context: "Notebook figure origin and isolated Reduction workspace."
+notebook.origin_failed:
+  text: "无法打开已保存的处理过程：{error}"
+  context: "Notebook figure origin and isolated Reduction workspace."
+  placeholders:
+    error: "Reason the original measurement or procedure is unavailable"
+
+notebook.origin_choose:
+  text: "选择要打开的测量；笔记本中的数据集合将保持不变。"
+  context: "Choose one detector frame from a Notebook collection for the existing Reduction tools."
+
+notebook.origin_no_limit:
+  text: "无限制"
+  context: "Recorded scientific meaning in the figure-specific Reduction workspace."
+
+notebook.origin_calculation_unavailable:
+  text: "标定计算不可用；未改用像素坐标计算。"
+  context: "Recorded scientific meaning in the figure-specific Reduction workspace."
+
+notebook.origin_figure_removed:
+  text: "原始图已不在笔记本中。关闭分析前请导出此结果。"
+  context: "Recovery of unsaved work in a figure-specific analysis tab."
+
+notebook.origin_controls_changed:
+  text: "参数已改变。当前显示的结果尚未重新计算。"
+  context: "Recovery of unsaved work in a figure-specific analysis tab."
+
+notebook.origin_pending_title:
+  text: "笔记本之外的分析工作"
+  context: "Recovery of unsaved work in a figure-specific analysis tab."
+
+notebook.origin_pending_detail:
+  text: "{figures}：这些分析选项卡包含尚未添加到笔记本的工作，并将随笔记本一起关闭。保存笔记本不会保存这些工作。请取消并先添加或导出结果。"
+  context: "Recovery of unsaved work in a figure-specific analysis tab."
+  placeholders:
+    figures: "Titles of analyses whose work has not been added to the Notebook."
+
+notebook.jump_analysis:
+  text: "跳转到分析"
+  context: "Jump to a Waterfall in this document."
+notebook.running_count:
+  text: "计算中 · {count}"
+  context: "Waterfall calculations in progress."
+  placeholders:
+    count: "Number running."
+
+notebook.try_settings:
+  text: "尝试其他设置"
+  context: "Independent Waterfall figure inputs."
+
+notebook.undo_input:
+  text: "撤销"
+  context: "Independent Waterfall figure inputs."
+
+notebook.redo_input:
+  text: "重做"
+  context: "Independent Waterfall figure inputs."
+
+notebook.comparison:
+  text: "对比"
+  context: "Independent Waterfall figure inputs."
+
+notebook.workflow_new:
+  text: "新分析"
+  context: "Named analysis in Batch."
+
+notebook.workflow_rename:
+  text: "重命名"
+  context: "Named analysis in Batch."
+
+notebook.workflow_undo:
+  text: "撤销"
+  context: "Named analysis in Batch."
+
+notebook.workflow_redo:
+  text: "重做"
+  context: "Named analysis in Batch."
+
+notebook.workflow_save:
+  text: "保存工作区"
+  context: "Named analysis in Batch."
+
+notebook.workflow_inputs:
+  text: "测量数据"
+  context: "Named analysis in Batch."
+
+notebook.workflow_selection:
+  text: "使用浏览器选择"
+  context: "Named analysis in Batch."
+
+notebook.workflow_recipe:
+  text: "使用积分设置"
+  context: "Named analysis in Batch."
+
+notebook.workflow_reuse:
+  text: "复用这些设置"
+  context: "Named analysis in Batch."
+
+notebook.workflow_cancel:
+  text: "取消"
+  context: "Named analysis in Batch."
+
+notebook.workflow_run:
+  text: "计算"
+  context: "Named analysis in Batch."
+
+notebook.workflow_add:
+  text: "添加结果到笔记本"
+  context: "Named analysis in Batch."
+
+notebook.workflow_back:
+  text: "笔记本"
+  context: "Named analysis in Batch."
+
+notebook.workflow_name:
+  text: "分析名称"
+  context: "Named analysis in Batch."
+
+notebook.workflow_no_calibration:
+  text: "需要校准"
+  context: "Named analysis in Batch."
+
+notebook.workflow_no_mask:
+  text: "无掩膜"
+  context: "Named analysis in Batch."
+
+notebook.workflow_recorded:
+  text: "已记录结果"
+  context: "Named analysis in Batch."
+
+notebook.workflow_last:
+  text: "显示结果使用的设置"
+  context: "Named analysis in Batch."
+
+notebook.workflow_exports:
+  text: "文件导出"
+  context: "Named analysis in Batch."
+
+notebook.workflow_title:
+  text: "分析"
+  context: "Named analysis in Batch."
+
+notebook.workflow_unsupported:
+  text: "请在积分选项卡中选择圆周或扇区平均。"
+  context: "Named analysis in Batch."
+
+notebook.workflow_missing_mask:
+  text: "请在积分选项卡中选择自定义掩膜。"
+  context: "Named analysis in Batch."
+
+notebook.workflow_incompatible:
+  text: "掩膜与校准的探测器尺寸不同。"
+  context: "Detector input mismatch."
+
+notebook.workflow_history:
+  text: "历史记录"
+  context: "Saved workflow settings."
+
+notebook.workflow_no_history:
+  text: "保存工作区以记录此分析。"
+  context: "Saved workflow settings."
+
+notebook.workflow_current:
+  text: "当前设置"
+  context: "Saved workflow settings."
+
+notebook.workflow_saved:
+  text: "已保存设置"
+  context: "Saved workflow settings."
+
+notebook.workflow_restore:
+  text: "恢复设置"
+  context: "Saved workflow settings."
+
+notebook.workflow_curves:
+  text: "曲线"
+  context: "Analysis result and resources."
+
+notebook.workflow_heatmap:
+  text: "热图"
+  context: "Analysis result and resources."
+
+notebook.workflow_measurement:
+  text: "测量序号"
+  context: "Analysis result and resources."
+
+notebook.workflow_resources:
+  text: "复用校准或掩膜…"
+  context: "Analysis result and resources."

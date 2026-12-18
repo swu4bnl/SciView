@@ -64,7 +64,6 @@ from sciview.core.notebook import CurveStyle, PlotState
 from sciview.processing.calibration_geometry import chi_q_to_pixel, q_to_pixel_radius
 from sciview.processing.notebook_results import reduction_figure
 from sciview.processing.reduction import ReductionBackend, ReductionRequest, save_reduction_result
-from sciview.processing.waterfall import WaterfallInputError
 from sciview.profiles.cms_profile import DEFAULT_CALIBRATION, get_calibration_class as _get_calibration_class
 from sciview.settings.app_settings import SPINBOX_CONFIG
 from sciview.settings.plot_style import resolve_plot_style
@@ -78,6 +77,31 @@ def _spin(key):
     else:
         w = QDoubleSpinBox(); w.setRange(mn, mx); w.setDecimals(decimals); w.setSingleStep(step); w.setValue(default)
     return w
+
+
+class AverageControls(QGroupBox):
+    """The same integration fields in Reduction and in a named Batch recipe."""
+
+    def __init__(self, operation):
+        super().__init__(tr("reduction.parameters.title"))
+        grid = QGridLayout(self)
+        self.fields = {}
+        def number(key, row, column, config=None):
+            widget = _spin(config or key)
+            self.fields[key] = widget
+            grid.addWidget(QLabel(tr("reduction." + key)), row, column * 2)
+            grid.addWidget(widget, row, column * 2 + 1)
+
+        number("bins_relative", 0, 0)
+        auto = self.fields["auto_crop"] = QCheckBox(tr("reduction.crop.auto"))
+        auto.setChecked(True)
+        grid.addWidget(auto, 0, 2, 1, 2)
+        sector = operation == "sector_average"
+        if sector:
+            number("angle_start", 1, 0, "sector_start")
+            number("angle_end", 1, 1, "sector_end")
+        number("q_min", 2 if sector else 1, 0)
+        number("q_max", 2 if sector else 1, 1)
 
 
 class ReductionTab(BaseImageTab):
@@ -305,35 +329,13 @@ class ReductionTab(BaseImageTab):
         self.auto_update_check.setChecked(True)
         layout.addWidget(self.auto_update_check)
 
-        self.circular_group = QGroupBox(tr("reduction.parameters.title"))
-        circular_layout = QGridLayout(self.circular_group)
-        self.circular_bins_relative_spin = _spin("bins_relative")
-        self._add_grid_field(circular_layout, 0, 0, tr("reduction.bins_relative"), self.circular_bins_relative_spin)
-        self.circular_auto_crop_check = QCheckBox(tr("reduction.crop.auto"))
-        self.circular_auto_crop_check.setChecked(True)
-        circular_layout.addWidget(self.circular_auto_crop_check, 0, 2, 1, 2)
-        self.circular_q_min_spin = _spin("q_min")
-        self._add_grid_field(circular_layout, 1, 0, tr("reduction.q_min"), self.circular_q_min_spin)
-        self.circular_q_max_spin = _spin("q_max")
-        self._add_grid_field(circular_layout, 1, 1, tr("reduction.q_max"), self.circular_q_max_spin)
-        layout.addWidget(self.circular_group)
-
-        self.sector_group = QGroupBox(tr("reduction.parameters.title"))
-        sector_layout = QGridLayout(self.sector_group)
-        self.sector_bins_relative_spin = _spin("bins_relative")
-        self._add_grid_field(sector_layout, 0, 0, tr("reduction.bins_relative"), self.sector_bins_relative_spin)
-        self.sector_auto_crop_check = QCheckBox(tr("reduction.crop.auto"))
-        self.sector_auto_crop_check.setChecked(True)
-        sector_layout.addWidget(self.sector_auto_crop_check, 0, 2, 1, 2)
-        self.sector_start_spin = _spin("sector_start")
-        self._add_grid_field(sector_layout, 1, 0, tr("reduction.angle_start"), self.sector_start_spin)
-        self.sector_end_spin = _spin("sector_end")
-        self._add_grid_field(sector_layout, 1, 1, tr("reduction.angle_end"), self.sector_end_spin)
-        self.sector_q_min_spin = _spin("q_min")
-        self._add_grid_field(sector_layout, 2, 0, tr("reduction.q_min"), self.sector_q_min_spin)
-        self.sector_q_max_spin = _spin("q_max")
-        self._add_grid_field(sector_layout, 2, 1, tr("reduction.q_max"), self.sector_q_max_spin)
-        layout.addWidget(self.sector_group)
+        self.circular_group = AverageControls("circular_average")
+        self.sector_group = AverageControls("sector_average")
+        for prefix, group in (("circular", self.circular_group), ("sector", self.sector_group)):
+            layout.addWidget(group)
+            for field, widget in group.fields.items():
+                suffix = "check" if field == "auto_crop" else "spin"
+                setattr(self, f"{prefix}_{field.removeprefix('angle_')}_{suffix}", widget)
 
         self.linecut_q_group = QGroupBox(tr("reduction.parameters.title"))
         linecut_q_layout = QGridLayout(self.linecut_q_group)
@@ -374,20 +376,8 @@ class ReductionTab(BaseImageTab):
             "linecut_angle": tr("reduction.recipe.operation.linecut_angle"),
         }
         self._operation_param_widgets = {
-            "circular_average": {
-                "bins_relative": self.circular_bins_relative_spin,
-                "auto_crop": self.circular_auto_crop_check,
-                "q_min": self.circular_q_min_spin,
-                "q_max": self.circular_q_max_spin,
-            },
-            "sector_average": {
-                "bins_relative": self.sector_bins_relative_spin,
-                "angle_start": self.sector_start_spin,
-                "angle_end": self.sector_end_spin,
-                "auto_crop": self.sector_auto_crop_check,
-                "q_min": self.sector_q_min_spin,
-                "q_max": self.sector_q_max_spin,
-            },
+            "circular_average": self.circular_group.fields,
+            "sector_average": self.sector_group.fields,
             "linecut_q": {
                 "chi0": self.linecut_q_chi0_spin,
                 "dq": self.linecut_q_dq_spin,
@@ -768,41 +758,17 @@ class ReductionTab(BaseImageTab):
     def _sync_geometry_controls(self, image_shape: tuple[int, int]):
         self._last_control_shape = image_shape
 
-    def _build_request(self, *, series=False):
-        image = None if series else self._get_image_array()
-        if not series and image is None:
+    def _build_request(self):
+        image = self._get_image_array()
+        if image is None:
             return None
         calibration = self._selected_calibration()
-        if series:
-            calibration_destination = (
-                "reduction" if self.calibration_source_combo.currentData() == "Custom profile" else "calibration"
-            )
-            if calibration is None:
-                raise WaterfallInputError("A calibrated q axis requires a calibration.", calibration_destination)
-            try:
-                shape = (int(calibration.height), int(calibration.width))
-                if min(shape) < 1:
-                    raise ValueError("Detector dimensions must be positive.")
-            except (TypeError, ValueError, AttributeError) as exc:
-                raise WaterfallInputError(str(exc), calibration_destination) from exc
-            from sciview.masking.io import coerce_mask_to_bool
-            raw_mask = self._selected_mask() if self._use_mask_enabled() else None
-            mask = coerce_mask_to_bool(raw_mask, shape)
-            if raw_mask is not None and mask is None:
-                destination = "reduction" if self.mask_source_combo.currentData() == "Custom mask" else "mask_editing"
-                raise WaterfallInputError("Mask dimensions do not match the detector.", destination)
-            if self.mask_source_combo.currentData() == "Custom mask" and raw_mask is None:
-                raise WaterfallInputError("Load the selected custom mask.", "reduction")
-        else:
-            shape = image.shape
-            mask = self._get_mask_array(shape)
+        shape = image.shape
+        mask = self._get_mask_array(shape)
 
         operation = self._selected_operation()
         q_min = self._op_float("q_min")
         q_max = self._op_float("q_max")
-        if series and operation in {"circular_average", "sector_average"}:
-            if self._operation_param_widgets[operation]["auto_crop"].isChecked():
-                q_min = q_max = None
 
         kwargs = dict(
             image=image,
@@ -840,9 +806,29 @@ class ReductionTab(BaseImageTab):
 
         return ReductionRequest(**kwargs)
 
-    def build_waterfall_request(self):
-        """Capture the current reduction controls without loading a detector image."""
-        return self._build_request(series=True)
+    def waterfall_defaults(self) -> dict:
+        """Capture current integration choices when Batch explicitly requests them."""
+        operation = self._selected_operation()
+        widgets = self._operation_param_widgets[operation]
+        values = {}
+        if "bins_relative" in widgets:
+            values["bins_relative"] = float(widgets["bins_relative"].value())
+        for name in ("angle_start", "angle_end"):
+            if name in widgets:
+                values[f"{name}_deg"] = float(widgets[name].value())
+        # An automatic q range follows each image; only a range typed here is a choice to carry over.
+        if "auto_crop" in widgets and not widgets["auto_crop"].isChecked():
+            values.update(q_min=float(widgets["q_min"].value()), q_max=float(widgets["q_max"].value()))
+        return {
+            "operation": operation,
+            "values": values,
+            "calibration_source": self.calibration_source_combo.currentData(),
+            "mask_source": self.mask_source_combo.currentData(),
+            "custom_calibration": self._custom_calibration,
+            "custom_calibration_label": self._custom_calibration_label,
+            "custom_mask": self._custom_mask,
+            "custom_mask_label": self._custom_mask_label,
+        }
 
     def refresh_preview(self):
         request = self._build_request()

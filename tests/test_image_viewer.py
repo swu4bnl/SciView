@@ -9,6 +9,7 @@ from PyQt6.QtGui import QWheelEvent
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
     QApplication,
+    QFileDialog,
     QWidget,
 )
 
@@ -99,6 +100,34 @@ def test_color_and_scalar_frame_transitions_preserve_channels_and_colormap(viewe
         viewer.set_image(scalar)
         viewer.set_colormap("viridis")
         assert viewer._image_item.getPixmap().toImage() == expected_image
+
+
+def test_fit_and_overflow_actions_change_only_the_view(viewer, tmp_path, monkeypatch):
+    image = np.arange(3 * 5, dtype=float).reshape(3, 5)
+    viewer.set_image(image)
+    viewer.resize(400, 300)
+    viewer.set_view_range(((1.0, 2.0), (1.0, 2.0)))
+
+    viewer._fit_button.click()
+
+    x_range, y_range = viewer.get_view_range()
+    assert x_range[0] <= 0.0 and x_range[1] >= 5.0
+    assert y_range[0] <= 0.0 and y_range[1] >= 3.0
+
+    # Copy and Save are reached through the More menu; both still export the rendered view.
+    viewer.show()
+    viewer._more_button.click()
+    assert viewer._more_menu.isVisible()
+    copy_action, save_action = viewer._more_menu.actions()
+    QApplication.clipboard().clear()
+    copy_action.trigger()
+    assert not QApplication.clipboard().pixmap().isNull()
+    target = tmp_path / "view.png"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_args, **_kwargs: (str(target), ""))
+    save_action.trigger()
+    viewer._more_menu.hide()
+    assert target.read_bytes().startswith(b"\x89PNG")
+    assert viewer.source_array is image
 
 
 def test_overlay_lifecycle(viewer):
@@ -259,7 +288,12 @@ def test_browser_pin_compare_and_export_workflow(qapp, tmp_path, monkeypatch):
             pos=QPoint(item_rect.left() + 10, item_rect.center().y()),
         )
         assert tab.session_manager.collection.pinned_path == reference_path
+        # The pinned file carries one title, as the current row and as the resting view.
+        tab.folder_files_list.setCurrentRow(0)
+        pinned_title = tab.image_viewer._title_text
         tab.folder_files_list.setCurrentRow(1)
+        assert tab.image_viewer.source_array is reference
+        assert tab.image_viewer._title_text == pinned_title
         tab.image_viewer.set_view_range(((0.5, 2.5), (0.5, 2.5)))
         preserved_range = tab.image_viewer.get_view_range()
 
@@ -308,7 +342,12 @@ def test_browser_pin_compare_and_export_workflow(qapp, tmp_path, monkeypatch):
 
         select_exploration_task(tab, "add")
         np.testing.assert_array_equal(tab.image_viewer.source_array, reference + current)
-        tab.comparison_parameter_slider.setValue(25)
+        # A typed weight survives a display refresh and applies on Enter.
+        tab.comparison_weight_spin.selectAll()
+        QTest.keyClicks(tab.comparison_weight_spin, "2")
+        tab._update_display()
+        QTest.keyClicks(tab.comparison_weight_spin, "5")
+        QTest.keyClick(tab.comparison_weight_spin, Qt.Key.Key_Return)
         np.testing.assert_array_equal(
             tab.image_viewer.source_array,
             reference + current * 0.25,
@@ -341,7 +380,7 @@ def test_browser_pin_compare_and_export_workflow(qapp, tmp_path, monkeypatch):
         assert tab.image_viewer._colormap_name == "RdYlBu"
         assert tab.display_settings["vmin"] == -2
         assert tab.display_settings["cmap"] == shared_cmap
-        tab.comparison_parameter_slider.setValue(50)
+        tab.comparison_weight_spin.setValue(50)
         np.testing.assert_array_equal(
             tab.image_viewer.source_array,
             reference - current * 0.5,
@@ -355,6 +394,13 @@ def test_browser_pin_compare_and_export_workflow(qapp, tmp_path, monkeypatch):
             tab.folder_files_list.item(row).data(Qt.ItemDataRole.UserRole) == str(tmp_path / "difference.tiff")
             for row in range(tab.folder_files_list.count())
         )
+
+        # Entered from a log-scaled view, the signed difference stays centered on zero.
+        select_exploration_task(tab, "browse")
+        tab.img_scale_combo.setCurrentIndex(tab.img_scale_combo.findData("log"))
+        select_exploration_task(tab, "difference")
+        low, high = tab.image_viewer.display_levels
+        assert high > 0 and low == pytest.approx(-high)
 
         # Browse returns to hold-to-compare and clears the calculation.
         select_exploration_task(tab, "browse")

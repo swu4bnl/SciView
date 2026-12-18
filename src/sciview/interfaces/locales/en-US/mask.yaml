@@ -54,10 +54,10 @@ mask.navigation.zoom_tooltip:
   text: "Drag a rectangle to zoom"
   context: "Tooltip describing rectangular image zooming."
 mask.navigation.home:
-  text: "Home"
+  text: "Fit"
   context: "Label for the control that restores the full image view."
 mask.navigation.home_tooltip:
-  text: "Reset to the full image view"
+  text: "Fit the whole image in the view"
   context: "Tooltip describing the full-image view reset."
 mask.tool.brush:
   text: "Brush"

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+  <!-- Composite: the beam-center glyph of tab_calibration.svg (Iconoir, MIT), reduced, with the Tabler Icons "eye" symbol (MIT). Strokes are scaled back to the 1.5 grid. -->
+  <g transform="translate(0 -0.5) scale(0.75)" stroke-width="2"><path d="M16.6799 12.3841L12.4609 17.4469C12.2211 17.7347 11.7789 17.7347 11.5391 17.4469L7.32009 12.3841C7.13467 12.1616 7.13467 11.8384 7.32009 11.6159L11.5391 6.55312C11.7789 6.26527 12.2211 6.26527 12.4609 6.55312L16.6799 11.6159C16.8653 11.8384 16.8653 12.1616 16.6799 12.3841Z" /><path d="M12 22V20" /><path d="M12 4V2" /><path d="M4 12H2" /><path d="M22 12H20" /></g>
+  <g transform="translate(17 18) scale(0.58) translate(-12 -12)" stroke-width="2.6"><path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0" /><path d="M21 12c-2.4 4 -5.4 6 -9 6c-3.6 0 -6.6 -2 -9 -6c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6" /></g>
+</svg>

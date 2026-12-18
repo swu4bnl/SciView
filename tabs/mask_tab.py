@@ -349,7 +349,7 @@ class MaskApp(BaseImageTab):
             navigation_tools.append((tr(label_id), button))
         self.fit_view_button = self._make_square_tool_button(
             tooltip=tr("mask.navigation.home_tooltip"),
-            icon=self.image_viewer.toolbar_icon("home"),
+            icon=self.image_viewer.toolbar_icon("fit"),
         )
         self.fit_view_button.clicked.connect(self.image_viewer.reset_view)
         navigation_tools.append((tr("mask.navigation.home"), self.fit_view_button))
@@ -984,7 +984,7 @@ class MaskApp(BaseImageTab):
                 button.setIconSize(AppStyle.mask_tool_icon_size())
         if hasattr(self, 'fit_view_button'):
             AppStyle.apply_widget_style(self.fit_view_button, 'compact_button')
-            self.fit_view_button.setIcon(self.image_viewer.toolbar_icon("home"))
+            self.fit_view_button.setIcon(self.image_viewer.toolbar_icon("fit"))
             self.fit_view_button.setIconSize(AppStyle.mask_tool_icon_size())
         if hasattr(self, 'tool_buttons'):
             icon_size = AppStyle.mask_tool_icon_size()

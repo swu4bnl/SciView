@@ -44,14 +44,20 @@ their results into the existing viewer. This keeps the collection and
 comparison state reusable by later playback and cross-tab workflows.
 
 Navigation and comparison have separate rows: the timeline selects frames;
-the comparison slider changes their contribution. Play retains the operation
-and weight; adjusting the weight pauses playback. Split uses the canvas
-divider rather than a weight slider.
+the comparison row changes how A and B combine. The pinned reference is A and
+the current row is B; the file list marks both rows, and every comparison
+control and title uses the same letters. Each operation shows only its own
+adjustment, named by what it changes: the fade has a slider running from A to
+B, A + B and A − B have a numeric weight on B that commits on Enter, an arrow
+step, or a wheel notch, and Split is adjusted by dragging the divider on the
+canvas. The weight is a percentage in both the field and the title. Play
+retains the operation and weight; adjusting or typing the weight pauses
+playback.
 
-With no operation active, a pinned image is the resting view. Holding a file
-or Space reveals the selected image; releasing restores the reference.
-Playback and seeking instead keep the selected frame visible when paused.
-A subsequent file hold restores the pinned resting view.
+With no operation active, the pinned image A is the resting view. Holding a
+file or Space reveals B; releasing restores A. The comparison row states this
+while it applies. Playback and seeking instead keep the selected frame visible
+when paused. A subsequent file hold restores the pinned resting view.
 
 `ImageCollection.selected_paths` stores paths in displayed sort order without
 loading arrays. Two or more selected files constrain playback and seeking;
@@ -88,18 +94,53 @@ structure. The TIFF description records the formula and both source paths.
 ## Waterfall Results
 
 Select multiple local images in Image Browser and choose **Waterfall** to process
-them with the current Reduction settings. Results keeps this ordered input
-snapshot; **Update** uses the same inputs with the latest settings, not a later
-browser selection. Calibration, Masking, Reduction and Transform remain the
-settings owners; the Notebook owns presentation. Editing settings marks the
-figures that depend on them stale (shared calibration/mask, or the matching
-processing tab) without recomputing anything; each stale figure shows an
-**Update · settings changed** action in its own header, which reprocesses that
-figure's sources with the current settings and replaces its content in place,
-keeping identity, title, labels and appearance (marks reset because sample
-indices change). A cancelled or partly failed recomputation leaves the figure
-unchanged. The corner Recalculate action remains only for the explorer's
-unlinked latest result and for retrying after a settings problem.
+them with the current Reduction settings. The inserted curve figure keeps the
+request that produced its curves (ordered files, operation, parameters, and
+detached calibration and mask copies) as its applied settings. **Update applies
+the choices shown in that figure and nothing else.** Its Processing section
+shows what produced the curves and holds an edit as a pending change until
+Update; Reset discards it. The first editable value is relative binning, with
+Reduction's label and range. Calibration, Masking and Reduction are where
+settings are explored and where a new figure gets its starting values;
+changing them afterwards never marks or alters a curve figure, and a later
+browser selection is never substituted. Update recalculates from the applied
+settings plus the pending edits and replaces curves, provenance and applied
+settings together, keeping identity, title, labels and appearance (marks and
+the curve selection reset because sample indices change). The figure states
+its sampling as points per curve, so an Update can be confirmed without
+zooming, and the status bar names the figure and its applied settings after a
+successful Update. A failed, partly failed or cancelled recalculation leaves
+the figure and its pending edits as they were and reports a short reason in
+the figure (the file name and the cause; the full error goes to the log); a
+result arriving after its document was replaced is dropped. A figure inserted
+from a partial or cancelled Waterfall says which files gave no curve, and its
+Update runs all its files again without a pending edit. Pending edits are
+never saved.
+
+One calculation runs at a time. An Update requested while another job runs is
+refused with a message in that figure. A new Waterfall requested while an
+Update runs waits for the Update to finish and then starts; a new Waterfall
+requested while another new Waterfall runs replaces it. "Insert latest result"
+always means the most recent completed new Waterfall, never a figure's Update
+and never curves rebuilt from a saved figure, and every figure it inserts has
+its own processing record and its own appearance.
+
+The working calibration and mask exist only in memory, so recalculation is
+offered for figures inserted through Waterfall while their notebook stays
+open in this session; New, Open and closing end it. Reopened figures, older
+notebooks and single curves added from Reduction show their recorded settings
+read-only, with unrecorded values reported as unknown and the reason
+recalculation is unavailable. `processing.figure_processing`
+holds the applied request and pending edits per figure; it is session state.
+
+Transform maps keep the earlier model: editing Transform or a shared
+calibration/mask marks dependent maps stale without recomputing, and their
+**Update · settings changed** header action recomputes the map in place from
+the current settings. The corner **Retry Waterfall** action appears only while
+a new selection that could not run is waiting; it runs that selection with the
+tabs' current settings and inserts the result as a new figure. The reason and
+its fix button stay above the document until then. It never recomputes a
+figure.
 
 The GUI-independent waterfall adapter processes one image at a time through the
 existing Reduction backend. Each run captures calibration and mask snapshots;
@@ -114,14 +155,17 @@ raw image while retaining browser selection and its pinned reference.
 JSON settings/source manifest, including failures and cancellation status.
 Cancellation takes effect between image reads and reduction calls.
 
+The pyqtgraph curve explorer described in this paragraph is the hidden mirror
+of the active curve figure and is not reachable in this version; its
+Recalculate rule applies to that page only.
 Results uses a pyqtgraph canvas with Pan, box Zoom, and Home. Image and curve
 viewers share toolbar builders, icons, plot theming, colormaps, and PNG export.
 Hovering a plotted curve or source row transiently highlights both; clicking a
 curve selects its source row and reveals its appearance controls. The canvas
 footer groups navigation with scientific coordinates and intensity readouts.
 Waterfall separation and palette stay visible in the source panel, separate
-from navigation. Recalculate appears only when processing settings are stale;
-export remains a secondary action. The source list expands above content-sized
+from navigation. Recalculate appears only when processing settings changed, and
+runs them as a new result; export remains a secondary action. The source list expands above content-sized
 settings groups, and the panel scrolls when the available height is insufficient.
 Separation reports a compact intensity-unit value; automatic framing applies to a
 new run, while plot adjustments preserve a manually selected view range.
@@ -145,9 +189,11 @@ Markdown shortcuts, slash commands, and block handles remain available.
 
 Image Browser's Waterfall action processes the ordered selected measurements
 and inserts the completed result directly into the active Notebook, without
-opening a separate plot explorer. Progress, cancellation and actionable
-failures appear contextually above the document; stale figures carry their own
-Update action.
+opening a separate plot explorer. Progress and Cancel for every calculation,
+a new Waterfall or a figure's Update, appear above the document, together with
+the actionable failures of a new Waterfall. A curve figure reports the state
+and outcome of its own Update in its Processing section and status line, and
+stale maps carry their own Update action.
 Partial or cancelled results retain their source errors and processing snapshot.
 Every insertion, including results handed over from Reduction and Transform,
 lands at the writing caret or after the selected figure, preserving surrounding
@@ -166,7 +212,15 @@ curves. Empty-canvas clicks and drags are reserved for
 selection and plot navigation; they never open figure settings. The explicit
 Figure settings action in the figure header opens palette, default line appearance,
 separation, measurement visibility and legend
-visibility in a dismissible panel attached to that figure block. It groups
+visibility in a dismissible panel attached to that figure block. For a curve
+figure the panel opens with a collapsible Processing section: what produced
+the curves (source files, calibration, mask), each editable value as "used for
+this plot" beside the value to try, the points per curve, whether changes are
+waiting, and Reset and Update. The page renders this from text and values
+Python supplies and sends edits back as drafts when a field is left or Enter
+is pressed; it validates and calculates nothing. Text that differs from the
+applied value is shown as waiting while it is typed; a refused value is named
+in the message and the field returns to the applied value. The panel then groups
 global elements under Figure, measurement visibility and collapsible default
 appearance under Curves, and separation/palette under Waterfall. Only the
 plot-type-specific section needs replacement for another visualization type.
@@ -187,7 +241,12 @@ precedence over figure defaults; opacity and multipliers leave source arrays
 unchanged. Curve tools group color, pattern, width and opacity in one Line row, with
 presentation-only Scaling on a separate compact slider/value row. Default
 pattern and width share a row in the inspector's collapsed appearance group.
-The figure has no permanent explanatory footer. Titles edit in place
+Below its plot a curve figure keeps one status line, visible with the panel
+closed: the calculation that produced the visible curves with its points per
+curve and, when it applies, that changes are waiting, a calculation is
+running, the last attempt failed, some files gave no curve, or the figure is
+read-only and cannot be recalculated here. Clicking the line
+opens the Processing section. Titles edit in place
 and update the outline and saved document.
 Clicking outside returns to writing and dismisses tools. Escape from a selected
 figure places the writing caret after it without replacing the figure block.
@@ -311,6 +370,7 @@ translated.
 - Responsibility: non-theme defaults such as window sizing, splitter ratios, image display defaults, viewer behavior defaults.
 - Key point: this layer provides app defaults, not per-widget styling rules.
 - Viewer tool actions and group order are declared by `VIEWER_TOOLBAR_ACTIONS` and `VIEWER_TOOLBAR_GROUPS` in `viewer_config.py`. New tools need an action, icon mapping, group membership, and behavior connection; layout placement is derived from the group configuration.
+- The image viewer's rarely used commands (`VIEWER_OVERFLOW_ACTIONS`: copy and save the rendered view) live in the More menu. A group marked `fixed` stays beside the scrolling tools, so More remains reachable in a narrow viewer. Overlay toggles take a visible/hidden icon pair from `VIEWER_OVERLAY_ICON_FILES`. The display controls follow Auto directly, with Max above Min to match the colorbar.
 
 1. Design-system and style engine layer
 

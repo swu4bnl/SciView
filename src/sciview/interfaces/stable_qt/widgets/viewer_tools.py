@@ -17,11 +17,29 @@ def export_plot_view(plot: pg.PlotItem, path: str | Path) -> None:
     pg.exporters.ImageExporter(plot).export(str(path))
 
 
+def load_asset_icon(filename: str) -> QIcon:
+    """Load a themed icon from the shared assets folder."""
+    return AppStyle.load_icon(Path(__file__).resolve().parents[5], filename)
+
+
+def load_toggle_icon(off_filename: str, on_filename: str) -> QIcon:
+    """Return one themed icon whose glyph follows a button's checked state."""
+    icon = QIcon()
+    for filename, state in ((off_filename, QIcon.State.Off), (on_filename, QIcon.State.On)):
+        source = load_asset_icon(filename)
+        for size in source.availableSizes():
+            icon.addPixmap(source.pixmap(size, 1.0, QIcon.Mode.Normal, state), QIcon.Mode.Normal, state)
+            icon.addPixmap(
+                source.pixmap(size, 1.0, QIcon.Mode.Disabled, QIcon.State.Off), QIcon.Mode.Disabled, state,
+            )
+    return icon
+
+
 def load_toolbar_icon(key: str) -> QIcon:
     filename = VIEWER_TOOL_ICON_FILES.get(key)
     if not filename:
         return QIcon()
-    return AppStyle.load_icon(Path(__file__).resolve().parents[5], filename)
+    return load_asset_icon(filename)
 
 
 def make_tool_button(action: ViewerToolbarAction, icon: QIcon) -> QToolButton:

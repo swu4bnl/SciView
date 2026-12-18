@@ -194,7 +194,13 @@ class BatchTab(QWidget):
         splitter.addWidget(right_widget)
 
         setup_splitter_layout(splitter, [3, 2])
-        root.addWidget(splitter)
+        from PyQt6.QtWidgets import QTabWidget
+        from sciview.interfaces.stable_qt.widgets.analysis_panel import AnalysisPanel
+        self.modes = QTabWidget()
+        self.analyses = AnalysisPanel(self.parent_app)
+        self.modes.addTab(splitter, tr("notebook.workflow_exports"))
+        self.modes.addTab(self.analyses, tr("notebook.workflow_title"))
+        root.addWidget(self.modes)
 
     def _build_file_panel(self) -> QWidget:
         panel = QWidget()

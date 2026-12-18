@@ -72,7 +72,7 @@ Recording-specific observations:
 2. Set the display to `viridis`, linear scale, Min 100 and Max 950.
 3. Click the row's leading pin slot to retain reference A.
 4. Select `AgBHCeO2_cali_5m_13.5kev_stitched_2...` as image B.
-5. Activate **Split**. Drag the divider left, right, and back to the middle.
+5. Activate **A | B** (split view). Drag the divider left, right, and back to the middle.
 6. Hold on the comparison so the different ring patterns can be read.
 
 Verify the pinned row marker, selected image, and divider movement are real.

@@ -146,7 +146,7 @@ class PlotState:
     @staticmethod
     def palette_position(index: int, count: int) -> float:
         """Place curves within the readable middle of a palette, in input order."""
-        return 0.2 + 0.6 * index / max(1, count - 1)
+        return 0.55 if count == 1 else 0.2 + 0.6 * index / max(1, count - 1)
 
 
 @dataclass(slots=True)
@@ -522,6 +522,7 @@ class Notebook:
     markdown: str = ""
     objects: dict[str, ScientificObject] = field(default_factory=dict)
     path: Path | None = None
+    workflows: dict = field(default_factory=dict)
 
     def content_signature(self) -> str:
         """Compare document content, not editor selection or regenerated previews."""
@@ -531,7 +532,8 @@ class Notebook:
         ).strip()
         objects = {key: object_signature(item) for key, item in self.objects.items()}
         return sha256(json.dumps(
-            {"markdown": markdown, "objects": objects}, sort_keys=True, ensure_ascii=False,
+            {"markdown": markdown, "objects": objects,
+             "workflows": {key: flow.signature() for key, flow in self.workflows.items()}}, sort_keys=True, ensure_ascii=False,
         ).encode()).hexdigest()
 
     def add_object(self, scientific_object: ScientificObject) -> str:

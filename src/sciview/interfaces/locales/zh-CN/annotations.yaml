@@ -1,6 +1,6 @@
 annotations.toolbar:
   text: 标注
-  context: Caption for the image-viewer annotation toolbar toggle.
+  context: Caption for the curve-viewer mark tool; image viewers use the Annotate caption.
 annotations.tools:
   text: 标注工具
   context: Accessible name of the horizontal contextual drawing toolbar.

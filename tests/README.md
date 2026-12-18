@@ -20,6 +20,7 @@ Keep a flat, feature-based suite:
 
 | File | Retained coverage |
 | --- | --- |
+| [test_figure_processing.py](test_figure_processing.py) | Notebook Waterfall figures that own their inputs: setup figures, Generate Plot/Update with the figure's own files, method, parameters, calibration and mask, draft versus applied inputs, what a figure still needs, refused/failed/cancelled/late jobs, save and reopen, read-only description of older figures. One REAL SciAnalysis ring reduction (skipped without SciAnalysis); everything else is SIMULATED with stand-ins for the calibration, detector reader and reduction |
 | [test_image_collection.py](test_image_collection.py) | Ordered selection, comparison arithmetic, frozen waterfall settings, raw export, notebook persistence and failed-save integrity |
 | [test_image_io.py](test_image_io.py) | Local discovery, filtering/sorting, float-TIFF integrity and export rejection |
 | [test_image_viewer.py](test_image_viewer.py) | Display/data separation, comparison/export and cross-tab workflows |

@@ -90,9 +90,6 @@ image_browser.error.loading_file:
   context: "Error shown when an exception occurs while loading an image file."
   placeholders:
     error: "Exception detail from the image file-loading operation."
-image_browser.title:
-  text: "浏览图像"
-  context: "Heading for the image browser tab."
 image_browser.status.ready:
   text: "准备加载图像"
   context: "Initial status shown in the image browser."
@@ -151,28 +148,21 @@ image_browser.play.repeat.tooltip:
   text: "重复播放"
   context: "Tooltip for repeating folder-image playback after reaching the end."
 image_browser.playback.speed.accessible:
-  text: "播放速度：{speed}"
-  context: "Accessible name describing the selected folder-image playback speed."
+  text: "播放速度：每秒 {rate} 帧"
+  context: "Accessible name stating the selected folder-image playback rate with its unit."
   placeholders:
-    speed: "Name of the selected playback speed."
-image_browser.playback.speed.slow:
-  text: "慢"
-  context: "Accessible name for the slow folder-image playback rate."
-image_browser.playback.speed.medium:
-  text: "中"
-  context: "Accessible name for the medium folder-image playback rate."
-image_browser.playback.speed.fast:
-  text: "快"
-  context: "Accessible name for the fast folder-image playback rate."
-image_browser.playback.speed.tooltip.slow:
-  text: "播放速度：慢。点击更改。"
-  context: "Tooltip for the slow folder-image playback rate."
-image_browser.playback.speed.tooltip.medium:
-  text: "播放速度：中。点击更改。"
-  context: "Tooltip for the medium folder-image playback rate."
-image_browser.playback.speed.tooltip.fast:
-  text: "播放速度：快。点击更改。"
-  context: "Tooltip for the fast folder-image playback rate."
+    rate: "Playback rate in frames per second."
+image_browser.playback.speed.value:
+  text: "{rate} 帧/秒"
+  context: "Text of the playback speed button: the frame rate followed by its unit, frames per second."
+  placeholders:
+    rate: "Playback rate in frames per second."
+image_browser.playback.speed.tooltip:
+  text: "播放速度：每秒 {rate} 帧。点击可在每秒 {rates} 帧之间切换。"
+  context: "Tooltip for the playback speed button, which cycles through the available rates."
+  placeholders:
+    rate: "Playback rate in frames per second."
+    rates: "All available playback rates in frames per second, separated by slashes."
 image_browser.batch.add_all.tooltip:
   text: "将此列表中的所有图像添加到批处理"
   context: "Tooltip for adding the visible folder images to the shared Batch list."
@@ -273,72 +263,94 @@ image_browser.compare.pinned.tooltip:
   placeholders:
     filename: "Name of the pinned reference image."
 image_browser.compare.hold.hint:
-  text: "按住文件以显示"
-  context: "Compact hint shown while the pinned image rests on the canvas and no comparison operation is active."
+  text: "查看 B：按住文件"
+  context: "Compact hint shown beside the comparison modes while reference A rests on the canvas and no operation is active. Lead with B so a shortened hint still names it; the tooltip also mentions Space."
 image_browser.compare.hold.tooltip:
-  text: "画布显示已固定的图像。在文件上按住鼠标，或在列表中按住空格键，可显示该文件；松开后返回已固定的图像。该文件保持选中，可用于分屏、A → B、A + B 或 A − B。再次点击已启用的操作可将其关闭。"
+  text: "画布停留在参考图像 A（已固定的图像）。在文件上按住鼠标，或在列表中按住空格键，可显示该文件（B）；松开后返回 A。该文件保持为当前文件，可用于 A | B、A → B、A + B 或 A − B。再次点击已启用的操作可将其关闭。"
   context: "Tooltip explaining hold-to-flicker in the file list and how to leave comparison operations."
+image_browser.compare.split.hint:
+  text: "在图像上拖动分隔线"
+  context: "Compact hint shown beside the comparison modes while the split view is active."
 image_browser.compare.mode.opacity:
-  text: "从已固定图像渐变到已选择图像"
-  context: "Accessible name for fading from the pinned image to the selected image."
+  text: "从 A 渐变到 B"
+  context: "Accessible name for fading from pinned image A to the current image B."
 image_browser.compare.mode.opacity.short:
   text: "A → B"
-  context: "Compact label for fading from pinned image A to selected image B."
+  context: "Compact label for fading from pinned image A to the current image B."
 image_browser.compare.mode.opacity.tooltip:
-  text: "将已固定图像（A）渐变为已选择图像（B）；A 与 B 的百分比之和为 100%。使用工具箱颜色设置。在图像上按住 Shift 滚动可调整。"
-  context: "Tooltip explaining the A-to-B fade and canvas interaction."
+  text: "渐变：以可调透明度将参考图像 A（已固定）叠加显示在 B（当前文件）之上；A 与 B 的占比之和为 100%。此时颜色、比例、最大值和最小值仅作用于该视图。视图本身仅影响显示；保存按钮会将 A 与 B 的加权和写为计算图像。在图像上按住 Shift 滚动可调整。"
+  context: "Tooltip explaining the A-to-B fade: a display overlay with its own display settings, whose weighted sum can be saved as calculated data, and the canvas interaction. Use the toolbar captions for Color, Scale, Max and Min."
 image_browser.compare.mode.add:
-  text: "将已选择图像加到已固定图像"
-  context: "Accessible name for adding a percentage of the selected image to the pinned image."
+  text: "将 B 加到 A"
+  context: "Accessible name for adding a weighted current image B to pinned image A."
 image_browser.compare.mode.add.short:
   text: "A + B"
-  context: "Compact label for pixel-wise addition of pinned and selected image intensities."
+  context: "Compact label for pixel-wise addition of pinned image A and current image B."
 image_browser.compare.mode.add.tooltip:
-  text: "显示已固定图像 +（已选择图像 × 百分比）。图像必须具有匹配的像素坐标；不会进行配准或重采样。"
-  context: "Tooltip explaining the weighted pixel-wise sum and coordinate assumption."
+  text: "相加：逐像素显示 A + B × 权重，其中 A 为已固定的参考图像，B 为当前文件。结果为可保存的计算图像。图像必须具有匹配的像素坐标；不会进行配准或重采样。"
+  context: "Tooltip explaining the weighted pixel-wise sum, that it is calculated data, and the coordinate assumption."
 image_browser.compare.mode.split:
-  text: "分屏"
+  text: "A 与 B 分屏"
   context: "Accessible name for the draggable split comparison control."
 image_browser.compare.mode.split.short:
-  text: "分屏"
-  context: "Compact text label for the draggable split comparison control."
+  text: "A | B"
+  context: "Compact label for the split comparison: pinned image A left of a draggable divider, current image B right."
 image_browser.compare.mode.split.tooltip:
-  text: "在图像上拖动分隔线以比较参考图像 A 和当前图像 B。"
+  text: "分屏：分隔线左侧为参考图像 A（已固定），右侧为 B（当前文件）。在图像上拖动分隔线。仅影响显示。"
   context: "Tooltip for the draggable split comparison control."
 image_browser.compare.mode.difference:
-  text: "A − B"
+  text: "从 A 减去 B"
   context: "Accessible name for the pixel-wise reference-minus-current difference control."
 image_browser.compare.mode.difference.short:
   text: "A − B"
   context: "Compact text label for the pixel-wise reference-minus-current difference control."
 image_browser.compare.mode.difference.tooltip:
-  text: "在匹配的像素索引处显示 已固定 A − 已选择 B × 百分比。自动按钮会选择发散色图，并使范围以零为中心。不会进行配准或重采样。"
-  context: "Tooltip stating the subtraction direction, automatic display, and coordinate assumptions."
+  text: "相减：逐像素显示 A − B × 权重，其中 A 为已固定的参考图像，B 为当前文件。结果为可保存的计算图像。自动按钮会选择发散色图，并使范围以零为中心。不会进行配准或重采样。"
+  context: "Tooltip stating the subtraction direction, that it is calculated data, automatic display, and coordinate assumptions."
 image_browser.compare.parameter:
-  text: "已选择图像的混合百分比"
+  text: "渐变中 B 的比例（百分比）"
   context: "Accessible name for the A-to-B fade slider."
 image_browser.compare.opacity:
   text: "A {reference_percent}% · B {percent}%"
-  context: "Label for the slider that fades from pinned image A to selected image B."
+  context: "Tooltip on the fade slider labels giving the shares of pinned image A and current image B."
   placeholders:
     reference_percent: "Percentage of the pinned image A in the blend."
-    percent: "Percentage of the selected image B in the blend; the two add to 100."
+    percent: "Percentage of the current image B in the blend; the two add to 100."
+image_browser.compare.fade.start:
+  text: "A"
+  context: "Label at the left end of the fade slider, where only pinned image A is shown."
+image_browser.compare.fade.end:
+  text: "B {percent}%"
+  context: "Label at the right end of the fade slider with the current share of image B."
+  placeholders:
+    percent: "Share of the current image B in the fade, from 0 to 100."
 image_browser.compare.add.label:
-  text: "加到已固定图像的已选择图像：{percent}%"
-  context: "Label showing the selected image's contribution percentage in the pixel-wise sum."
+  text: "加到 A 的 B：{percent}%"
+  context: "Tooltip stating the current image's contribution percentage in the pixel-wise sum."
   placeholders:
     percent: "Percentage of selected image B added to pinned image A."
 image_browser.compare.add.parameter:
-  text: "已选择图像的贡献百分比"
-  context: "Accessible name for the slider controlling the selected image's contribution to the sum."
+  text: "相加时 B 的权重（百分比）"
+  context: "Accessible name for the numeric field controlling the current image's contribution to the sum."
 image_browser.compare.difference.label:
-  text: "从已固定图像减去的已选择图像：{percent}%"
-  context: "Label showing the percentage of the selected image subtracted from the pinned image."
+  text: "从 A 减去的 B：{percent}%"
+  context: "Tooltip stating the percentage of the current image subtracted from the pinned image."
   placeholders:
     percent: "Percentage of selected image B subtracted from pinned image A."
 image_browser.compare.difference.parameter:
-  text: "已选择图像的扣除百分比"
-  context: "Accessible name for the slider controlling how much of the selected image is subtracted."
+  text: "相减时 B 的权重（百分比）"
+  context: "Accessible name for the numeric field controlling how much of the current image is subtracted."
+image_browser.compare.weight_prefix:
+  text: "{operation} ×"
+  context: "Formula-style label before the weight field, such as A − B ×, showing that the weight multiplies image B."
+  placeholders:
+    operation: "Compact operation label, A + B or A − B."
+image_browser.compare.weight_suffix:
+  text: "%"
+  context: "Unit suffix inside the numeric weight field, written like the other percentages in this row."
+image_browser.compare.weight.tooltip:
+  text: "应用于 B 的权重，0 到 100%。可输入数值、使用箭头，或在该字段上滚动鼠标滚轮。"
+  context: "Tooltip for the numeric weight field used by A + B and A − B."
 image_browser.compare.save.accessible:
   text: "保存计算图像"
   context: "Accessible name for the button that saves the calculated comparison image."
@@ -372,10 +384,19 @@ image_browser.compare.incompatible:
   placeholders:
     error: "Reason the reference and current images cannot be compared."
 image_browser.compare.reference_row.tooltip:
-  text: "已固定为参考图像 A。点击图钉可取消固定。"
+  text: "参考图像 A（已固定）。点击其图标可取消固定。"
   context: "Tooltip for the pinned file row and its pinning gestures."
+image_browser.compare.current_row.tooltip:
+  text: "图像 B：当前文件，与参考图像 A 比较。"
+  context: "Tooltip for the current file row while a reference is pinned."
+image_browser.compare.pin_slot.tooltip:
+  text: "点击可将此图像固定为参考图像 A。"
+  context: "Tooltip while the pointer is over a file row's leading icon, which pins that image."
+image_browser.compare.file_row.pin_hint:
+  text: "点击图标可将此图像固定为参考图像 A。"
+  context: "Second line of a plain file row's tooltip, under the file name, saying how to pin that image."
 image_browser.compare.pin.hint:
-  text: "按住 Ctrl/Shift 点击或拖动可选择多张图像。点击文件图标可固定或取消固定图像。固定图像后，按住文件可显示该文件。"
+  text: "按住 Ctrl/Shift 点击或拖动可选择多张图像。点击文件图标可将其固定为参考图像 A 或取消固定。固定 A 后，当前文件即为 B；按住文件可显示该文件。"
   context: "File-list guidance for selecting a playback sequence and pinning a comparison reference."
 image_browser.compare.reference_short:
   text: "已固定"
@@ -384,7 +405,7 @@ image_browser.compare.current_short:
   text: "已选择"
   context: "Short label identifying the selected image in comparison settings and colorbar."
 image_browser.compare.opacity.tooltip:
-  text: "从已固定图像（B 0%）拖动到已选择图像（B 100%）。在图像上按住 Shift 滚动可直接调整。"
+  text: "从 A（B 0%）拖动到 B（B 100%）。在图像上按住 Shift 滚动可直接调整。"
   context: "Tooltip for the A-to-B fade controls."
 image_browser.compare.invalid_display:
   text: "无法应用显示设置：{error}"
@@ -392,55 +413,49 @@ image_browser.compare.invalid_display:
   placeholders:
     error: "Reason the display setting was rejected."
 image_browser.compare.reference_marker:
-  text: "已固定"
-  context: "In-image marker identifying the pinned comparison reference."
+  text: "A"
+  context: "In-image marker on the pinned reference's side of the split view; matches the A in the mode buttons."
 image_browser.compare.current_marker:
-  text: "已选择"
-  context: "In-image marker identifying the active comparison image."
+  text: "B"
+  context: "In-image marker on the current image's side of the split view; matches the B in the mode buttons."
 image_browser.compare.reference_label:
-  text: "已固定：{filename}"
+  text: "A（已固定）：{filename}"
   context: "Viewer title while the canvas rests on the pinned reference image."
   placeholders:
     filename: "Name of the pinned image."
 image_browser.compare.current_label:
-  text: "已选择：{filename}"
-  context: "Viewer title identifying the active current image."
+  text: "B：{filename}"
+  context: "Viewer title while a reference is pinned and the canvas shows the current file, image B."
   placeholders:
-    filename: "Name of the selected image."
+    filename: "Name of the current image."
 image_browser.compare.split_title:
-  text: "分屏 · 已固定：{reference}\n已选择：{current}"
+  text: "A：{reference}\nB：{current}"
   context: "Viewer title identifying both sides of the split comparison."
   placeholders:
     reference: "Name of the pinned image."
-    current: "Name of the selected image."
+    current: "Name of the current image."
 image_browser.compare.overlay_title:
-  text: "{reference} · {reference_percent}%\n→ {current} · {percent}%"
-  context: "Two-row viewer title for the fade: pinned image and its share, then selected image and its share."
+  text: "A：{reference} · {reference_percent}%\nB：{current} · {percent}%"
+  context: "Two-row viewer title for the fade: pinned image A and its share, then current image B and its share."
   placeholders:
     reference: "Name of the pinned image."
-    current: "Name of the selected image."
+    current: "Name of the current image."
     reference_percent: "Percentage of the pinned image A in the blend."
-    percent: "Percentage of the selected image B in the blend; the two add to 100."
+    percent: "Percentage of the current image B in the blend; the two add to 100."
 image_browser.compare.difference_title:
-  text: "{reference}\n− {current} × {coefficient}"
-  context: "Two-row viewer title for the signed difference: pinned image minus the weighted selected image."
+  text: "A：{reference}\n− B：{current} × {percent}%"
+  context: "Two-row viewer title for the signed difference: pinned image A minus the weighted current image B."
   placeholders:
     reference: "Name of the pinned image."
-    current: "Name of the selected image."
-    coefficient: "Weight applied to the selected image, from 0.00 to 1.00."
+    current: "Name of the current image."
+    percent: "Weight applied to the current image B, as a percentage from 0 to 100; matches the weight field."
 image_browser.compare.add_title:
-  text: "{reference}\n+ {current} × {coefficient}"
-  context: "Two-row viewer title for the weighted sum: pinned image, then selected image and its weight."
+  text: "A：{reference}\n+ B：{current} × {percent}%"
+  context: "Two-row viewer title for the weighted sum: pinned image A, then the current image B and its weight."
   placeholders:
     reference: "Name of the pinned image."
-    current: "Name of the selected image."
-    coefficient: "Weight applied to the selected image, from 0.00 to 1.00."
-image_browser.compare.weight_label:
-  text: "{operation} · {percent}%"
-  context: "Label beside the comparison weight slider, distinct from the navigation timeline above."
-  placeholders:
-    operation: "Active sum or subtraction operation."
-    percent: "Selected image contribution as a percentage."
+    current: "Name of the current image."
+    percent: "Weight applied to the current image B, as a percentage from 0 to 100; matches the weight field."
 image_browser.task.displayed_file:
   text: "当前显示帧：{filename}"
   context: "File-list tooltip identifying the bold frame with a play marker, distinct from the multi-selection."

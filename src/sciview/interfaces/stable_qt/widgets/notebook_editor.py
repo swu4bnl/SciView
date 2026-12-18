@@ -26,6 +26,7 @@ from sciview.data.notebook import load_notebook, save_notebook
 from sciview.interfaces.text import tr
 from sciview.interfaces.theme.app_style import AppStyle
 from sciview.processing.plot_rendering import curve_appearances, figure_preview_png
+from sciview.processing.waterfall import failure_reason
 from sciview.session.session_cache import choose_path
 from sciview.settings.plot_style import resolve_plot_style
 from sciview.settings.viewer_config import SUPPORTED_IMAGE_SCALES, colormap_lut
@@ -33,11 +34,10 @@ from sciview.settings.viewer_config import SUPPORTED_IMAGE_SCALES, colormap_lut
 
 EDITOR_ROOT = Path(__file__).resolve().parents[1] / "notebook" / "dist"
 EDITOR_STRINGS = (
-    "preview_failed", "image_failed", "resize",
+    "preview_failed", "image_failed", "resize", "origin_open",
     "placeholder", "plot_block", "scientific_group", "outline", "untitled_heading",
     "outline_heading", "empty_intro", "empty_write", "empty_write_detail",
-    "empty_insert_result", "empty_plot_detail", "empty_plot_unavailable",
-    "empty_add_image", "empty_add_image_detail",
+    "empty_insert_result", "empty_plot_detail", "empty_add_image", "empty_add_image_detail",
     "new", "open", "save_as", "save", "saved_state", "unsaved_state", "saving_state",
     "save_failed_state",
     "curve_controls", "figure_controls", "display_settings", "appearance", "separation",
@@ -53,6 +53,7 @@ EDITOR_STRINGS = (
     "line", "style", "width", "edit_title_hint", "edit_axis_hint", "edit_legend_hint", "scaling_hint",
     "image_section", "colormap", "intensity_scale", "intensity_min", "intensity_max",
     "auto_intensity", "linear", "log", "intensity", "hover_map",
+    "insert_waterfall",
 )
 
 
@@ -92,10 +93,13 @@ class NotebookBridge(QObject):
     @pyqtSlot(result=str)
     def configuration(self):
         strings = {key: tr(f"notebook.{key}") for key in EDITOR_STRINGS}
+        strings["running_count"] = tr("notebook.running_count", count="{count}")
         strings["visible_curves"] = tr("notebook.visible_curves", count="{count}")
         strings["hover_empty"] = tr("results.hover.empty")
         strings["update_stale"] = tr("results.update_changed")
         strings["update_stale_hint"] = tr("results.recalculate.tooltip")
+        strings["cancel"] = tr("results.cancel")
+        strings["field_applied"] = tr("notebook.field_applied", value="{value}")
         return json.dumps({
             "strings": strings, "colormaps": list(IMAGE_COLORMAPS), "scales": list(SUPPORTED_IMAGE_SCALES),
         })
@@ -120,8 +124,8 @@ class NotebookBridge(QObject):
         self.pane._error(message)
 
     @pyqtSlot()
-    def latest(self):
-        self.pane.insert_latest_requested.emit()
+    def insertWaterfall(self):
+        QTimer.singleShot(0, self.pane.insert_waterfall_requested.emit)
 
     @pyqtSlot(str)
     def updateFigure(self, key):
@@ -129,6 +133,15 @@ class NotebookBridge(QObject):
             self.pane._error(tr("notebook.missing_object"))
             return
         self.pane.update_requested.emit(key)
+
+    @pyqtSlot(str)
+    def openFigureOrigin(self, key):
+        if key not in self.pane.document.objects:
+            self.pane._error(tr("notebook.missing_object"))
+            return
+        document = self.pane.document
+        QTimer.singleShot(0, lambda: self.pane.open_origin_requested.emit(key)
+                          if self.pane.document is document and key in document.objects else None)
 
     @pyqtSlot()
     def newDocument(self):
@@ -250,11 +263,11 @@ class NotebookBridge(QObject):
         except (KeyError, TypeError, ValueError) as exc:
             self.pane._error(str(exc))
             if key in self.pane.document.objects:
-                self.pane.update_plot_state(key)
+                self.pane.update_plot_state(key, processing=False)
             return
         self.pane.status.hide()
         self.pane.set_dirty()
-        self.pane.update_plot_state(key)
+        self.pane.update_plot_state(key, processing=False)
         self.pane.plot_presentation_changed.emit(key)
 
     @pyqtSlot(str, str, str)
@@ -292,11 +305,11 @@ class NotebookBridge(QObject):
         except (KeyError, TypeError, ValueError) as exc:
             self.pane._error(str(exc))
             if key in self.pane.document.objects:
-                self.pane.update_plot_state(key)
+                self.pane.update_plot_state(key, processing=False)
             return
         self.pane.set_dirty()
         self.pane.status.hide()
-        self.pane.update_plot_state(key)
+        self.pane.update_plot_state(key, processing=False)
         self.pane.plot_presentation_changed.emit(key)
 
     @pyqtSlot(str, int, int)
@@ -332,7 +345,7 @@ class NotebookBridge(QObject):
             return
         plot.state = state
         self.pane.set_dirty()
-        self.pane.update_plot_state(key)
+        self.pane.update_plot_state(key, processing=False)
 
     @pyqtSlot(str)
     def selectPlot(self, key):
@@ -352,8 +365,9 @@ class NotebookBridge(QObject):
 class NotebookEditor(QWidget):
     ready = pyqtSignal()
     document_replaced = pyqtSignal()
-    insert_latest_requested = pyqtSignal()
+    insert_waterfall_requested = pyqtSignal()
     update_requested = pyqtSignal(str)
+    open_origin_requested = pyqtSignal(str)
     plot_selection_changed = pyqtSignal(str)
     curve_hovered = pyqtSignal(str, int, int)
     curve_selected = pyqtSignal(str, int)
@@ -464,6 +478,7 @@ class NotebookEditor(QWidget):
         }
 
     def _presentation(self, plot: ScientificObject) -> dict:
+        """What the page shows for a figure; its inputs are described only when ``resources`` is given."""
         payload = {
             "kind": plot.kind,
             "title": plot.title,
@@ -533,12 +548,11 @@ class NotebookEditor(QWidget):
         if self.editor_ready:
             self.page.runJavaScript(f"sciview.updateObjects({json.dumps(self.object_payload())})")
 
-    def update_plot_state(self, key: str):
+    def update_plot_state(self, key: str, processing: bool = True):
+        """Refresh a figure on the page; ``processing=False`` leaves its inputs as shown, for appearance edits."""
         if self.editor_ready and key in self.document.objects:
-            self.page.runJavaScript(
-                f"sciview.updatePlotState({json.dumps(key)}, "
-                f"{json.dumps(self._presentation(self.document.objects[key]))})",
-            )
+            presentation = self._presentation(self.document.objects[key])
+            self.page.runJavaScript(f"sciview.updatePlotState({json.dumps(key)}, {json.dumps(presentation)})")
 
     def set_stale(self, key: str, stale: bool):
         if stale:
@@ -547,12 +561,6 @@ class NotebookEditor(QWidget):
             self.stale.discard(key)
         if self.editor_ready and key in self.document.objects:
             self.page.runJavaScript(f"sciview.setStale({json.dumps(key)}, {str(stale).lower()})")
-
-    def set_latest_available(self, available: bool):
-        if self.editor_ready:
-            self.page.runJavaScript(
-                f"sciview.setLatestAvailable({str(available).lower()})",
-            )
 
     def _show_document(self):
         if self.editor_ready:
@@ -578,13 +586,14 @@ class NotebookEditor(QWidget):
         self._update_title()
         self.status.hide()
 
-    def add_object(self, plot: ScientificObject):
+    def add_object(self, plot: ScientificObject, *, after: str | None = None):
+        """Insert a completed scientific snapshot at the cursor."""
         if not self.editor_ready:
             raise RuntimeError(tr("notebook.loading"))
         self.document.add_object(plot)
         self._render_preview(plot.id)
         self.update_objects()
-        self.page.runJavaScript(f"sciview.addPlot({json.dumps(plot.id)})")
+        self.page.runJavaScript(f"sciview.addPlot({json.dumps(plot.id)}, {json.dumps(after)})")
         self.set_dirty()
 
     def _render_preview(self, key: str):
@@ -670,13 +679,14 @@ class NotebookEditor(QWidget):
         self.set_dirty()
         if not self.dirty:
             return True
+        buttons = QMessageBox.StandardButton
         response = QMessageBox.warning(
             self, tr("notebook.unsaved"), tr("notebook.unsaved_detail"),
-            QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Save,
+            buttons.Save | buttons.Discard | buttons.Cancel, buttons.Save,
         )
-        if response == QMessageBox.StandardButton.Save:
+        if response == buttons.Save:
             return self.save()
-        if response == QMessageBox.StandardButton.Discard:
+        if response == buttons.Discard:
             self.dirty = False
             return True
         return False

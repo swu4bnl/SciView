@@ -30,8 +30,8 @@ def browser():
     tab.close()
 
 
-def wait_until(predicate):
-    deadline = time.monotonic() + 5
+def wait_until(predicate, timeout=5):
+    deadline = time.monotonic() + timeout
     while not predicate() and time.monotonic() < deadline:
         QTest.qWait(10)
     assert predicate()
@@ -325,7 +325,7 @@ def test_pinned_playback_preserves_calculation_selection_and_rejects_incompatibl
 
     tab.folder_files_list.item(2).setSelected(True)
     select_exploration_task(tab, "difference")
-    tab.comparison_parameter_slider.setValue(50)
+    tab.comparison_weight_spin.setValue(50)
     selected = tab.session_manager.collection.selected_paths
     np.testing.assert_array_equal(tab.image_viewer.source_array, arrays[0] - arrays[1] * 0.5)
     assert tab.folder_files_list.item(1).data(Qt.ItemDataRole.UserRole + 2)
@@ -340,11 +340,11 @@ def test_pinned_playback_preserves_calculation_selection_and_rejects_incompatibl
     assert tab.session_manager.collection.pinned_path == str(paths[0])
 
     tab.folder_play_button.click()
-    tab.comparison_parameter_slider.setValue(60)
+    tab.comparison_weight_spin.setValue(60)
     assert not tab.folder_play_timer.isActive()
     np.testing.assert_array_equal(tab.image_viewer.source_array, arrays[0] - arrays[2] * 0.6)
     assert tab.session_manager.collection.selected_paths == selected
-    tab.comparison_parameter_slider.setValue(50)
+    tab.comparison_weight_spin.setValue(50)
 
     tab.session_manager.add_image(np.ones((3, 4)), str(tmp_path / "bad.tif"))
     (tmp_path / "bad.tif").touch()
@@ -459,11 +459,13 @@ def test_annotations_survive_playback_without_changing_images_masks_or_exports(b
         marks.undo_stack.clear()
 
 
-def test_selected_images_to_waterfall_preserves_context_and_updates_from_settings(tmp_path, monkeypatch):
+def test_selected_images_to_waterfall_preserves_context_and_reopened_figures_keep_their_results(tmp_path, monkeypatch):
     from PIL import Image
 
+    import sciview.processing.figure_processing as figure_processing
     import sciview.processing.waterfall as waterfall
     from main import SciAnaApp
+    from sciview.interfaces.text import tr
     from sciview.processing.reduction import ReductionBackend, ReductionResult
     from sciview.session import session_cache
     from tabs.reduction_tab import ReductionTab
@@ -483,9 +485,12 @@ def test_selected_images_to_waterfall_preserves_context_and_updates_from_setting
     reduction = ReductionTab(window)
     reduction.auto_update_check.setChecked(False)
     window.add_tab(reduction, "Reduction", icon_key="reduction")
+    from tabs.batch_tab import BatchTab
+    batch = BatchTab(window)
+    window.add_tab(batch, "Batch", icon_key="batch")
+    panel = batch.analyses
     results = ResultsTab(window)
     window.add_tab(results, "Notebook", icon_key="results")
-    assert not results.update_button.isVisible()
     assert results.workspace.currentWidget() is results.notebook_workspace
     window.show()
     arrays = [np.full((16, 16), value, dtype=np.float32) for value in (10, 20, 30)]
@@ -526,34 +531,47 @@ def test_selected_images_to_waterfall_preserves_context_and_updates_from_setting
         )
 
     monkeypatch.setattr(ReductionBackend, "run", reduce_image)
+
+    def stand_in_calibration(geometry, shape):
+        """What a figure's own geometry is rebuilt into for a run, without SciAnalysis."""
+        return SimpleNamespace(
+            width=int(shape[1]), height=int(shape[0]), wavelength_A=geometry["wavelength_A"],
+            pixel_size_um=geometry["pixel_size_um"], distance_m=geometry["distance_m"],
+            x0=geometry["beam_x"], y0=geometry["beam_y"], clear_maps=lambda: None, get_q_per_pixel=lambda: 0.01,
+        )
+
+    monkeypatch.setattr(figure_processing, "calibration_from_geometry", stand_in_calibration)
     try:
         browser.waterfall_button.click()
-        assert window.tab_widget.currentWidget() is results
-        assert results._worker is None
-        results.fix_button.click()
-        assert window.tab_widget.currentWidget() is calibration_tab
+        assert window.tab_widget.currentWidget() is batch
+        wait_until(lambda: results.notebook.editor_ready, timeout=20)
+        assert panel.current.inputs.paths == selected
+        assert not results.notebook.document.objects and not panel.jobs and not calls
+        assert panel.current.inputs.calibration is None
         calibration = SimpleNamespace(
             width=16, height=16, wavelength_A=1.0, pixel_size_um=172, distance_m=1.0,
             x0=8.0, y0=8.0, clear_maps=lambda: None, get_q_per_pixel=lambda: 0.01,
         )
         window.publish_shared_calibration(calibration)
-        window.show_processing_tab("results")
-        assert results.update_button.isEnabled()
-        results.update_button.click()
+        panel.adopt_recipe()
+        assert not panel.jobs and not calls
+        panel.run()
         wait_until(started.is_set)
-        assert results._worker.isRunning()
-        assert not results.update_button.isVisible()
+        assert next(iter(panel.jobs)).isRunning()
+        # The figure runs with the inputs it showed: a later change in the Calibration tab does not reach it.
         calibration.x0 = 7
         window.publish_shared_calibration(calibration)
-        assert results._settings_changed
         release.set()
-        wait_until(lambda: results._worker is None)
+        wait_until(lambda: not panel.jobs)
+        panel.publish()
+        generated_key = next(iter(results.notebook.document.objects))
+        setup = results.notebook.document.objects[generated_key]
+        assert setup is not panel.current.result
         assert [curve.path for curve in results._run.curves] == list(selected)
         assert [call[2] for call in calls] == [8, 8]
         np.testing.assert_array_equal(results._run.curves[1].result.y, [30, 30])
-        wait_until(lambda: results.notebook.editor_ready and len(results.notebook.document.objects) == 1)
-        assert results.workspace.currentWidget() is results.notebook_workspace
-        generated_key = next(iter(results.notebook.document.objects))
+        assert len(results.notebook.document.objects) == 1
+        assert results.notebook.document.objects[generated_key] is setup
         assert results.notebook.document.objects[generated_key].sources == list(selected)
         assert results.notebook.document.objects[generated_key].provenance["calibration"]["beam_x"] == 8
         wait_until(lambda: read_editor_value(
@@ -562,7 +580,6 @@ def test_selected_images_to_waterfall_preserves_context_and_updates_from_setting
         ) == ["q (Å⁻¹)", "I(q) (a.u.)"])
         # Exercise the retained native rendering/annotation machinery independently of insertion.
         results._show_workspace_page(results.explorer)
-        assert results.update_button.isVisible()
         assert results.curve_appearance.isHidden()
         window.resize(1280, 800)
         hover_position = results.view_box.mapViewToScene(QPointF(0.15, 31))
@@ -640,18 +657,20 @@ def test_selected_images_to_waterfall_preserves_context_and_updates_from_setting
             "new PointerEvent('pointerdown', {bubbles: true, cancelable: true}))",
         )
         QTest.keyClick(editor_target, Qt.Key.Key_Return)
-        QTest.keyClicks(editor_target, "/water")
+        QTest.keyClicks(editor_target, "/analy")
         wait_until(lambda: read_editor_value(
             results.notebook.page,
             "document.querySelector('.milkdown-slash-menu[data-show=\"true\"]') !== null "
             "&& Array.from(document.querySelectorAll('.milkdown-slash-menu li span'))"
-            ".some(item => item.textContent === 'Waterfall plot')",
+            ".some(item => item.textContent === 'Analysis result')",
         ))
         results.notebook.page.runJavaScript(
             "Array.from(document.querySelectorAll('.milkdown-slash-menu li'))"
-            ".find(item => item.textContent.includes('Waterfall plot'))"
+            ".find(item => item.textContent.includes('Analysis result'))"
             ".dispatchEvent(new PointerEvent('pointerup', {bubbles: true, cancelable: true}))",
         )
+        wait_until(lambda: window.tab_widget.currentWidget() is batch)
+        panel.publish()
         wait_until(lambda: read_editor_value(
             results.notebook.page,
             "document.querySelectorAll('.plot-card').length === 2",
@@ -662,7 +681,7 @@ def test_selected_images_to_waterfall_preserves_context_and_updates_from_setting
         QTest.keyClicks(editor_target, "Interpretation continues.")
         wait_until(lambda: "Interpretation continues" in results.notebook.document.markdown)
         inserted_markdown = results.notebook.snapshot_markdown()
-        assert "/water" not in inserted_markdown
+        assert "/analy" not in inserted_markdown
         assert inserted_markdown.index("Peak shifts") < inserted_markdown.index(
             f"sciview:{second_key}"
         ) < inserted_markdown.index("Interpretation continues")
@@ -1186,24 +1205,29 @@ def test_selected_images_to_waterfall_preserves_context_and_updates_from_setting
             assert results.notebook.dirty
         assert results.notebook.save()
 
-        # A new browser selection is not implicitly substituted into Update.
+        # Later tab edits and browser selections never reach a reopened figure: it kept its own
+        # inputs, which still match its curves, so nothing is pending and nothing is recalculated.
         browser.folder_files_list.item(1).setSelected(True)
         window.show_processing_tab("reduction")
         bins = reduction._operation_param_widgets["circular_average"]["bins_relative"]
         bins.setValue(bins.value() + 0.5)
         window.show_processing_tab("results")
-        results.update_button.click()
-        wait_until(lambda: results._worker is None)
+        assert not results.notebook.stale
+        assert results.notebook.document.workflows
+        assert not panel.jobs and len(calls) == original_calls
         assert results._paths == selected
-        assert [call[0] for call in calls[-2:]] == list(selected)
-        assert all(call[2] == 7 for call in calls[-2:])
-        assert not results._settings_changed
-        assert not results._marks
-        np.testing.assert_array_equal(results._run.curves[0].result.y, [10, 10])
+        assert len(results._marks) == 1
+        np.testing.assert_array_equal(results.notebook.document.objects[key].curves[0].y, [10, 10])
+        # A new Waterfall is what starts from the tabs' current settings; closing waits for its job.
         started.clear()
         release.clear()
-        results.update_button.click()
+        known = set(results.notebook.document.objects)
+        window.explore_waterfall(selected)
+        assert set(results.notebook.document.objects) == known
+        assert not panel.jobs and len(calls) == original_calls
+        panel.run()
         wait_until(started.is_set)
+        assert calls[-1] == (selected[0], bins.value(), 7)
         with monkeypatch.context() as close_patch:
             close_patch.setattr(ResultsTab, "confirm_close", lambda _self: True)
             window.close()
@@ -1212,7 +1236,7 @@ def test_selected_images_to_waterfall_preserves_context_and_updates_from_setting
             wait_until(lambda: not window.isVisible())
     finally:
         release.set()
-        results._cancel()
-        wait_until(lambda: results._worker is None)
+        panel.cancel_run()
+        wait_until(lambda: not panel.jobs)
         results._closing = True
         window.close()

@@ -33,15 +33,18 @@ results.recalculate:
 results.recalculate_changed:
   text: "重新计算 · 设置已更改"
   context: "Recalculation action after processing settings changed; saved notebook objects are not replaced."
+results.retry_selection:
+  text: "重试瀑布图"
+  context: "Notebook corner action that runs a Waterfall selection again after it was refused for a settings problem."
+results.queued_after_update:
+  text: "正在进行的图形更新完成后，将开始新的瀑布图计算。"
+  context: "Status bar note when Waterfall is requested while a figure's Update is running; the Update is not interrupted."
 results.recalculate.tooltip:
-  text: "使用当前标定、掩膜和处理设置重新处理此图形的源图像，并就地更新图形。"
-  context: "Tooltip of the per-figure update action and of the explorer's recalculate action; marks are reset because sample indices change."
-results.update_kept:
-  text: "已保留原图形：{good} / {total} 个源处理成功。"
-  context: "An in-place update was not applied because the recomputation was cancelled or some sources failed."
-  placeholders:
-    good: "Successful source count."
-    total: "Requested source count."
+  text: "使用当前变换、校准和掩膜设置，从源图像重新计算此图，并就地更新图形。"
+  context: "Tooltip of the Update action on a map figure whose Transform, calibration or mask settings changed since it was computed."
+results.recalculate.new_tooltip:
+  text: "使用当前校准、掩膜和积分设置处理这些图像，并将结果作为新图形插入。现有图形不受影响。"
+  context: "Tooltip of the Notebook corner action shown while a refused Waterfall selection is waiting; it runs that selection with the tabs' current settings. Curve figures are recalculated only from their own Processing section."
 results.update_unsupported:
   text: "无法根据当前设置更新此图形。"
   context: "Update requested for a figure type that has no recomputation path."
@@ -161,11 +164,13 @@ results.cancelled:
     good: "Successful curve count."
     total: "Requested image count."
 results.incomplete:
-  text: "结果不完整 · {good} / {total} 条曲线可用；失败的源图像已在列表标出。"
-  context: "Finished with failures; retained curves can be inspected and exported."
+  text: "结果不完整 · {total} 个文件中有 {good} 个生成了曲线（{name}：{error}）。"
+  context: "Finished with failures; names the first failed file and its reason because no list of sources is on screen."
   placeholders:
     good: "Successful curve count."
     total: "Requested image count."
+    name: "First failed file name."
+    error: "Short failure reason."
 results.complete:
   text: "{good} / {total} 条曲线可用"
   context: "Completed series; fewer available curves than inputs indicates failures."
