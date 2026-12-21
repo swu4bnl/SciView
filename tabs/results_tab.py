@@ -22,7 +22,6 @@ from PyQt6.QtWidgets import (
 
 from sciview.interfaces.text import tr
 from sciview.interfaces.stable_qt.widgets.colormap_items import show_colormap_previews
-from sciview.interfaces.stable_qt.widgets.figure_inputs import problem_text
 from sciview.interfaces.stable_qt.widgets.image_viewer import ImageViewer
 from sciview.interfaces.stable_qt.widgets.notebook_editor import NotebookEditor
 from sciview.interfaces.stable_qt.widgets.viewer_tools import (
@@ -30,10 +29,6 @@ from sciview.interfaces.stable_qt.widgets.viewer_tools import (
 )
 from sciview.interfaces.theme.app_style import (
     AppStyle, apply_emphasis_button_style, apply_toolbar_text_button_style, setup_splitter_layout,
-)
-from sciview.processing.figure_processing import (
-    DEFAULT_VALUES, METHODS, AvailableInputs, CalibrationInput, FigureProcessing, MaskInput,
-    ProcessingBlocked, WaterfallInputs,
 )
 from sciview.processing.notebook_results import refresh_image_figure
 from sciview.processing.waterfall import (
@@ -334,7 +329,7 @@ class ResultsTab(QWidget):
         self.notebook.ready.connect(lambda: QTimer.singleShot(0, self._notebook_ready))
         self.notebook.insert_waterfall_requested.connect(self.insert_waterfall)
         self.notebook.update_requested.connect(self.update_figure)
-        self.notebook.open_origin_requested.connect(self.open_figure_origin)
+        self.notebook.edit_analysis_requested.connect(self.parent_app.edit_figure)
         self.notebook.plot_selection_changed.connect(self._notebook_plot_selected)
         self.notebook.curve_hovered.connect(self._notebook_curve_hovered)
         self.notebook.curve_selected.connect(self._notebook_curve_selected)
@@ -369,11 +364,8 @@ class ResultsTab(QWidget):
         self.fix_button.setText(tr(f"results.open.{exc.destination}"))
         self.fix_button.show()
 
-    def explore(self, paths):
-        self.parent_app.explore_waterfall(paths)
-
     def insert_waterfall(self):
-        self.parent_app.explore_waterfall(None)
+        self.parent_app.new_waterfall(choose_images=True)
 
     def update_figure(self, key: str):
         """Inspect curve evidence or refresh a map from Transform."""
@@ -384,7 +376,7 @@ class ResultsTab(QWidget):
             self.notebook._error(tr("notebook.missing_object"))
             return
         if isinstance(plot, CurveFigure):
-            self.open_figure_origin(key)
+            self.parent_app.edit_figure(key)
             return
         if not self._sync_notebook_plot():
             return
@@ -1035,16 +1027,11 @@ class ResultsTab(QWidget):
             raise RuntimeError(tr("notebook.processing"))
         scientific_object.title = tr(
             "notebook.figure_number", name=scientific_object.title,
-            number=len(self.notebook.document.objects) + 1,
+            number=self.notebook.document.figure_count() + 1,
         )
         self.notebook.add_object(scientific_object, after=after)
         self._inline_selected_object = None
         self._show_workspace_page(self.notebook_workspace)
-
-    def open_figure_origin(self, key: str):
-        plot = self.notebook.document.objects.get(key)
-        if isinstance(plot, CurveFigure):
-            self.parent_app.explore_waterfall(figure=plot)
 
     def _view_is_home(self) -> bool:
         """True while the view still shows the run's own framing rather than a pan/zoom."""
@@ -1222,10 +1209,7 @@ class ResultsTab(QWidget):
 
     def _document_replaced(self):
         self._notebook_timer.stop()
-        try:
-            self.parent_app.processing_tab("batch").analyses.bind()
-        except (ValueError, AttributeError):
-            pass
+        self.parent_app.figure_edit.refresh()
         if self._active_object is not None:
             # The explorer mirrored a figure of the old document: that display-only run belongs to nothing now.
             self._forget_explorer_run()

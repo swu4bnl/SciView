@@ -1252,6 +1252,35 @@ class AppStyle:
         )
 
     @classmethod
+    def banner_stylesheet(cls, style_key, app=None):
+        """Styles of a banner in the accent colour: something temporary that waits for a decision.
+
+        ``banner`` is the band and its labels, ``banner_button`` an outlined button on it and
+        ``banner_action_button`` its main action, filled in the band's text colour.
+        """
+        colors = cls.theme_colors(app)
+        accent, ink = colors['accent'], colors['checked_fg']
+        faint = f"rgba({ink.red()}, {ink.green()}, {ink.blue()}, 0.2)"
+        if style_key == 'banner':
+            return (
+                f"QFrame {{ background-color: {accent.name()}; border: none; }}"
+                f"QLabel {{ color: {ink.name()}; }}"
+            )
+        fill, text = (ink.name(), accent.name()) if style_key == 'banner_action_button' else ("transparent", ink.name())
+        return (
+            "QPushButton {"
+            f"color: {text};"
+            f"background-color: {fill};"
+            f"border: 1px solid {ink.name()};"
+            "border-radius: 5px;"
+            "padding: 4px 12px;"
+            f"min-height: {cls.control_px(cls.CSS_TOKENS['button_height'])}px;"
+            "}"
+            f"QPushButton:hover {{ background-color: {faint}; color: {ink.name()}; }}"
+            f"QPushButton:disabled {{ color: {faint}; border-color: {faint}; background-color: transparent; }}"
+        )
+
+    @classmethod
     def qt_material_readability_stylesheet(cls, app=None):
         """Return dark-theme overrides for qt-material input/widget readability."""
         app = app or QApplication.instance()
@@ -1499,6 +1528,10 @@ class AppStyle:
         if style_key == 'compact_button':
             cls._set_widget_stylesheet(widget, cls.compact_button_stylesheet())
             return
+        if style_key in ('banner', 'banner_button', 'banner_action_button'):
+            cls._set_widget_stylesheet(widget, cls.banner_stylesheet(style_key))
+            return
+
         if style_key == 'emphasis_button':
             # Native Qt themes: let the platform render the default-button highlight.
             # External themes (qdarkstyle, qt-material, etc.): use our custom accent QSS.
@@ -1641,6 +1674,18 @@ def apply_emphasis_button_style(widget):
     AppStyle.apply_widget_style(widget, 'emphasis_button')
     widget.setMinimumHeight(AppStyle.standard_button_min_height())
     AppStyle.set_font_role(widget, 'button_emphasis')
+
+def apply_banner_style(widget):
+    """Apply the accent band of a temporary banner that waits for a decision."""
+    widget.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+    AppStyle.apply_widget_style(widget, 'banner')
+
+def apply_banner_button_style(widget, *, action=False):
+    """Apply the style of a button on a banner; ``action`` marks the banner's main button."""
+    AppStyle.apply_widget_style(widget, 'banner_action_button' if action else 'banner_button')
+    widget.setMinimumHeight(AppStyle.standard_button_min_height())
+    widget.setMinimumWidth(AppStyle.standard_button_min_width())
+    AppStyle.set_font_role(widget, 'button_emphasis' if action else 'toolbar_text')
 
 def apply_protocol_selector_button_style(widget):
     """Apply the exclusive protocol-navigation button style."""

@@ -59,6 +59,48 @@ class ReductionRequest:
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
+def recipe_request(
+    image: np.ndarray, recipe: dict[str, Any], calibration: Any, mask: np.ndarray | None, source: str,
+) -> ReductionRequest:
+    """The calculation a recipe asks for on one image.
+
+    Batch and a Notebook figure both start here, so a file reduced by either gives the same curve.
+    """
+    operation = str(recipe.get("operation", ""))
+    # Canonical (reduction_tab) shape carries angle_start/angle_end directly;
+    # manually-added protocols only have SciAnalysis-native angle/dangle, so
+    # fall back to deriving start/end from those for that (rarer) case.
+    if "angle_start" in recipe or "angle_end" in recipe:
+        angle_start = float(recipe.get("angle_start", 0.0))
+        angle_end = float(recipe.get("angle_end", 360.0))
+    elif operation == "sector_average":
+        angle = float(recipe.get("angle", 0.0))
+        width = float(recipe.get("dangle", 360.0))
+        angle_start = angle - width / 2.0
+        angle_end = angle + width / 2.0
+    else:
+        angle_start, angle_end = 0.0, 360.0
+    return ReductionRequest(
+        image=image,
+        operation=operation,
+        center_x=float(getattr(calibration, "x0", (image.shape[1] - 1) / 2.0)),
+        center_y=float(getattr(calibration, "y0", (image.shape[0] - 1) / 2.0)),
+        bins_relative=recipe.get("bins_relative"),
+        q_min=recipe.get("q_min"),
+        q_max=recipe.get("q_max"),
+        angle_start_deg=angle_start,
+        angle_end_deg=angle_end,
+        line_chi0_deg=recipe.get("chi0"),
+        line_dq=float(recipe.get("dq", 0.01)),
+        line_value=recipe.get("q0"),
+        line_mode="angle" if operation == "linecut_angle" else "q",
+        calibration=calibration,
+        mask=mask,
+        use_mask=mask is not None,
+        metadata={"source_path": source},
+    )
+
+
 @dataclass(slots=True)
 class ReductionResult:
     """Result of a 2D reduction operation."""
@@ -556,5 +598,8 @@ def save_reduction_result(result: ReductionResult, path: str | Path) -> Path:
     for key, value in result.metadata.items():
         header_lines.append(f"{key}={value}")
 
-    np.savetxt(output_path, table, delimiter=",", header="\n".join(header_lines), comments="# ")
+    # The axis labels carry Å⁻¹, which the Windows default text encoding cannot write.
+    np.savetxt(
+        output_path, table, delimiter=",", header="\n".join(header_lines), comments="# ", encoding="utf-8",
+    )
     return output_path

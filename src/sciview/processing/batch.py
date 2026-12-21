@@ -841,7 +841,7 @@ def _run_preview_file_with_protocol(
         render_reduction_plot,
         render_transform_plot,
     )
-    from sciview.processing.reduction import ReductionBackend, ReductionRequest, save_reduction_result
+    from sciview.processing.reduction import ReductionBackend, recipe_request, save_reduction_result
     from sciview.processing.transform import TransformBackend, TransformRequest, save_transform_result
 
     if protocol.operation == "thumbnails":
@@ -856,42 +856,8 @@ def _run_preview_file_with_protocol(
     output_path = proto_out_dir / f"{output_stem}.png"
 
     if protocol.kind() == "reduction":
-        center_x = float(getattr(calibration, "x0", (image.shape[1] - 1) / 2.0))
-        center_y = float(getattr(calibration, "y0", (image.shape[0] - 1) / 2.0))
-        # Canonical (reduction_tab) shape carries angle_start/angle_end directly;
-        # manually-added protocols only have SciAnalysis-native angle/dangle, so
-        # fall back to deriving start/end from those for that (rarer) case.
-        if "angle_start" in params or "angle_end" in params:
-            angle_start = float(params.get("angle_start", 0.0))
-            angle_end = float(params.get("angle_end", 360.0))
-        elif protocol.operation == "sector_average":
-            angle = float(params.get("angle", 0.0))
-            width = float(params.get("dangle", 360.0))
-            angle_start = angle - width / 2.0
-            angle_end = angle + width / 2.0
-        else:
-            angle_start, angle_end = 0.0, 360.0
         scale = str(params.get("scale", "logy" if params.get("ylog") else "linear"))
-        request = ReductionRequest(
-            image=image,
-            operation=protocol.operation,
-            center_x=center_x,
-            center_y=center_y,
-            bins_relative=params.get("bins_relative"),
-            q_min=params.get("q_min"),
-            q_max=params.get("q_max"),
-            angle_start_deg=angle_start,
-            angle_end_deg=angle_end,
-            line_chi0_deg=params.get("chi0"),
-            line_dq=float(params.get("dq", 0.01)),
-            line_value=params.get("q0"),
-            line_mode="angle" if protocol.operation == "linecut_angle" else "q",
-            calibration=calibration,
-            mask=bool_mask,
-            use_mask=bool_mask is not None,
-            metadata={"source_path": file_path},
-        )
-        result = ReductionBackend().run(request)
+        result = ReductionBackend().run(recipe_request(image, params, calibration, bool_mask, file_path))
         save_reduction_result(result, proto_out_dir / f"{output_stem}.csv")
         figure = Figure(figsize=REDUCTION_FIGURE_SIZE, layout="constrained")
         FigureCanvasAgg(figure)

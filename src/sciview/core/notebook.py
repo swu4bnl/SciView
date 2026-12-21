@@ -522,7 +522,15 @@ class Notebook:
     markdown: str = ""
     objects: dict[str, ScientificObject] = field(default_factory=dict)
     path: Path | None = None
-    workflows: dict = field(default_factory=dict)
+    # Figures an update replaced. They stay so Undo can show them again; they are not figures of their own.
+    earlier: set[str] = field(default_factory=set)
+
+    def figure_count(self) -> int:
+        return len(self.objects) - len(self.earlier)
+
+    def shown(self) -> dict[str, ScientificObject]:
+        """The figures the text refers to; earlier versions kept for Undo are not content."""
+        return {key: item for key, item in self.objects.items() if f"sciview:{key}" in self.markdown}
 
     def content_signature(self) -> str:
         """Compare document content, not editor selection or regenerated previews."""
@@ -530,10 +538,9 @@ class Notebook:
             r'!\[[^\]\n]*\]\([^)\n]*\s+"sciview:([0-9a-f]{32})"\)',
             lambda match: f'![figure](sciview:{match[1]})', self.markdown,
         ).strip()
-        objects = {key: object_signature(item) for key, item in self.objects.items()}
+        objects = {key: object_signature(item) for key, item in self.shown().items()}
         return sha256(json.dumps(
-            {"markdown": markdown, "objects": objects,
-             "workflows": {key: flow.signature() for key, flow in self.workflows.items()}}, sort_keys=True, ensure_ascii=False,
+            {"markdown": markdown, "objects": objects}, sort_keys=True, ensure_ascii=False,
         ).encode()).hexdigest()
 
     def add_object(self, scientific_object: ScientificObject) -> str:

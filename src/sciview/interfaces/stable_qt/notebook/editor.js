@@ -728,10 +728,10 @@ function plotNodeView(node, view, getPos) {
     else card.openSettings(true);
   });
   if (kind !== 'image') {
-    const origin = tool('plot', strings.origin_open, () => bridge.openFigureOrigin(id));
-    origin.dataset.plotAction = 'origin';
-    origin.classList.add('workflow-link');
-    origin.replaceChildren(document.createTextNode(strings.origin_open));
+    const analysis = tool('plot', strings.edit_analysis, () => bridge.editAnalysis(id));
+    analysis.dataset.plotAction = 'analysis';
+    analysis.classList.add('analysis-link');
+    analysis.replaceChildren(document.createTextNode(strings.edit_analysis));
   }
   settings.setAttribute('aria-controls', 'figure-settings');
   settings.setAttribute('aria-expanded', 'false');
@@ -1510,8 +1510,8 @@ function plotNodeView(node, view, getPos) {
       if (!object) return;
       if (document.activeElement !== title) title.value = object.title;
       count.textContent = kind === 'curves' && object.curves?.length === 1 ? '' : object.summary;
-      const originAction = tools.querySelector('[data-plot-action="origin"]');
-      if (originAction) originAction.hidden = !object.curves?.some(curve => curve.x.length);
+      const analysisAction = tools.querySelector('[data-plot-action="analysis"]');
+      if (analysisAction) analysisAction.hidden = !object.curves?.some(curve => curve.x.length);
       update.hidden = kind !== 'image' || !object.stale;
       dom.classList.toggle('expanded', card.expanded);
       setIcon(expand, card.expanded ? 'collapse' : 'expand', card.expanded ? strings.collapse : strings.expand);
@@ -1859,6 +1859,25 @@ window.sciview = {
   addPlot(id, after = null) {
     try {
       insertPlotAtSelection(id, after);
+    } catch (error) {
+      bridge.failed(String(error));
+    }
+  },
+  replacePlot(earlier, id) {
+    // One transaction, so Undo in the document brings the earlier figure back.
+    const view = editor.action(ctx => ctx.get(editorViewCtx));
+    let target = null;
+    view.state.doc.descendants((node, offset) => {
+      if (earlier.includes(objectId(node))) target = { node, offset };
+    });
+    try {
+      if (!target) {
+        insertPlotAtSelection(id);
+        return;
+      }
+      const attrs = { ...target.node.attrs, src: `sciview-object:${id}` };
+      attrs[target.node.attrs.title ? 'title' : 'caption'] = `sciview:${id}`;
+      view.dispatch(view.state.tr.setNodeMarkup(target.offset, null, attrs).scrollIntoView());
     } catch (error) {
       bridge.failed(String(error));
     }

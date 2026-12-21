@@ -34,7 +34,7 @@ from sciview.settings.viewer_config import SUPPORTED_IMAGE_SCALES, colormap_lut
 
 EDITOR_ROOT = Path(__file__).resolve().parents[1] / "notebook" / "dist"
 EDITOR_STRINGS = (
-    "preview_failed", "image_failed", "resize", "origin_open",
+    "preview_failed", "image_failed", "resize", "edit_analysis",
     "placeholder", "plot_block", "scientific_group", "outline", "untitled_heading",
     "outline_heading", "empty_intro", "empty_write", "empty_write_detail",
     "empty_insert_result", "empty_plot_detail", "empty_add_image", "empty_add_image_detail",
@@ -135,12 +135,12 @@ class NotebookBridge(QObject):
         self.pane.update_requested.emit(key)
 
     @pyqtSlot(str)
-    def openFigureOrigin(self, key):
+    def editAnalysis(self, key):
         if key not in self.pane.document.objects:
             self.pane._error(tr("notebook.missing_object"))
             return
         document = self.pane.document
-        QTimer.singleShot(0, lambda: self.pane.open_origin_requested.emit(key)
+        QTimer.singleShot(0, lambda: self.pane.edit_analysis_requested.emit(key)
                           if self.pane.document is document and key in document.objects else None)
 
     @pyqtSlot()
@@ -367,7 +367,7 @@ class NotebookEditor(QWidget):
     document_replaced = pyqtSignal()
     insert_waterfall_requested = pyqtSignal()
     update_requested = pyqtSignal(str)
-    open_origin_requested = pyqtSignal(str)
+    edit_analysis_requested = pyqtSignal(str)
     plot_selection_changed = pyqtSignal(str)
     curve_hovered = pyqtSignal(str, int, int)
     curve_selected = pyqtSignal(str, int)
@@ -596,6 +596,20 @@ class NotebookEditor(QWidget):
         self.page.runJavaScript(f"sciview.addPlot({json.dumps(plot.id)}, {json.dumps(after)})")
         self.set_dirty()
 
+    def replace_object(self, earlier: list[str], plot: ScientificObject):
+        """Show ``plot`` where one of the ``earlier`` figures stands.
+
+        The earlier figure stays in memory, so Undo in the document brings it back.
+        """
+        if not self.editor_ready:
+            raise RuntimeError(tr("notebook.loading"))
+        self.document.add_object(plot)
+        self.document.earlier.update(earlier)
+        self._render_preview(plot.id)
+        self.update_objects()
+        self.page.runJavaScript(f"sciview.replacePlot({json.dumps(earlier)}, {json.dumps(plot.id)})")
+        self.set_dirty()
+
     def _render_preview(self, key: str):
         plot = self.document.objects[key]
         size = self._preview_sizes.get(key)
@@ -648,9 +662,10 @@ class NotebookEditor(QWidget):
             if self.prepare_save is not None and not self.prepare_save():
                 return False
             self._set_save_state("saving")
-            self.snapshot_markdown()
+            markdown = self.snapshot_markdown()
             for key in self.document.objects:
-                self._render_preview(key)
+                if f"sciview:{key}" in markdown:
+                    self._render_preview(key)
             save_notebook(self.document, path)
         except Exception as exc:
             self._set_save_state("failed")

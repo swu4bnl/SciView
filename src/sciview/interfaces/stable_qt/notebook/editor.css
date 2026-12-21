@@ -431,8 +431,8 @@ input.figure-editable:focus { border-color: var(--accent); background: var(--bas
   .plot-card { break-inside: avoid; }
 }
 
-.plot-card .plot-header .workflow-link { width: auto; min-width: max-content; padding: 0 .55rem; color: var(--accent); font-size: .78rem; }
+.plot-card .plot-header .analysis-link { width: auto; min-width: max-content; padding: 0 .55rem; color: var(--accent); font-size: .78rem; }
 .plot-card .plot-header { flex-wrap: wrap; }
 .plot-card .plot-title { min-width: 8rem; }
 
-.plot-tools .workflow-link { visibility: visible; }
+.plot-tools .analysis-link { visibility: visible; }

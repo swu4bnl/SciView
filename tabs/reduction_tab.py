@@ -63,7 +63,10 @@ from sciview.processing.plot_rendering import (
 from sciview.core.notebook import CurveStyle, PlotState
 from sciview.processing.calibration_geometry import chi_q_to_pixel, q_to_pixel_radius
 from sciview.processing.notebook_results import reduction_figure
-from sciview.processing.reduction import ReductionBackend, ReductionRequest, save_reduction_result
+from sciview.processing.provenance import calibration_from_geometry, geometry_values
+from sciview.processing.reduction import (
+    ReductionBackend, ReductionRequest, recipe_request, save_reduction_result,
+)
 from sciview.profiles.cms_profile import DEFAULT_CALIBRATION, get_calibration_class as _get_calibration_class
 from sciview.settings.app_settings import SPINBOX_CONFIG
 from sciview.settings.plot_style import resolve_plot_style
@@ -711,6 +714,10 @@ class ReductionTab(BaseImageTab):
     def _on_parameters_changed(self, *args):
         if self._building_controls:
             return
+        self._settings_changed()
+        self.update_plot()
+
+    def _settings_changed(self):
         if hasattr(self.parent_app, "notify_processing_settings_changed"):
             self.parent_app.notify_processing_settings_changed("reduction")
         for operation in ("circular_average", "sector_average", "linecut_q"):
@@ -719,7 +726,6 @@ class ReductionTab(BaseImageTab):
             widgets["q_min"].setEnabled(manual_crop)
             widgets["q_max"].setEnabled(manual_crop)
         self._refresh_payload_view()
-        self.update_plot()
 
     def _get_image_array(self):
         display_data = self.image_data if self.image_data is not None else getattr(self.parent_app, "image_data", None)
@@ -758,6 +764,26 @@ class ReductionTab(BaseImageTab):
     def _sync_geometry_controls(self, image_shape: tuple[int, int]):
         self._last_control_shape = image_shape
 
+    def analysis_request(self, image, source: str):
+        """What this tab's recipe calculates for a named file: the request Batch makes from the same recipe.
+
+        The request gets its own calibration object of that file's size, so a calculation
+        elsewhere never shares the calibration this tab is drawing with.
+        """
+        image = np.asarray(image)
+        calibration = self._selected_calibration()
+        if calibration is not None:
+            calibration = calibration_from_geometry(geometry_values(calibration), image.shape)
+        mask = self._get_mask_array(image.shape) if self._use_mask_enabled() else None
+        request = recipe_request(image, self._build_batch_payload(), calibration, mask, source)
+        request.metadata.update(
+            calibration_source=self.calibration_source_combo.currentData(),
+            mask_source=self.mask_source_combo.currentData(),
+            calibration_label=self._custom_calibration_label,
+            mask_label=self._custom_mask_label,
+        )
+        return request
+
     def _build_request(self):
         image = self._get_image_array()
         if image is None:
@@ -767,8 +793,7 @@ class ReductionTab(BaseImageTab):
         mask = self._get_mask_array(shape)
 
         operation = self._selected_operation()
-        q_min = self._op_float("q_min")
-        q_max = self._op_float("q_max")
+        q_min, q_max = self._op_float("q_min"), self._op_float("q_max")
 
         kwargs = dict(
             image=image,
@@ -805,30 +830,6 @@ class ReductionTab(BaseImageTab):
             kwargs["radius_max"] = float(self._q_to_pixels(q_max))
 
         return ReductionRequest(**kwargs)
-
-    def waterfall_defaults(self) -> dict:
-        """Capture current integration choices when Batch explicitly requests them."""
-        operation = self._selected_operation()
-        widgets = self._operation_param_widgets[operation]
-        values = {}
-        if "bins_relative" in widgets:
-            values["bins_relative"] = float(widgets["bins_relative"].value())
-        for name in ("angle_start", "angle_end"):
-            if name in widgets:
-                values[f"{name}_deg"] = float(widgets[name].value())
-        # An automatic q range follows each image; only a range typed here is a choice to carry over.
-        if "auto_crop" in widgets and not widgets["auto_crop"].isChecked():
-            values.update(q_min=float(widgets["q_min"].value()), q_max=float(widgets["q_max"].value()))
-        return {
-            "operation": operation,
-            "values": values,
-            "calibration_source": self.calibration_source_combo.currentData(),
-            "mask_source": self.mask_source_combo.currentData(),
-            "custom_calibration": self._custom_calibration,
-            "custom_calibration_label": self._custom_calibration_label,
-            "custom_mask": self._custom_mask,
-            "custom_mask_label": self._custom_mask_label,
-        }
 
     def refresh_preview(self):
         request = self._build_request()
@@ -1050,7 +1051,16 @@ class ReductionTab(BaseImageTab):
         if not isinstance(data, dict):
             self.parent_app.show_status(tr("reduction.status.recipe_mapping_invalid"))
             return
+        data.setdefault("scale", "linear")
+        self.apply_recipe(data)
+        self.parent_app.show_status(tr("reduction.status.recipe_applied"))
 
+    def apply_recipe(self, data: dict) -> None:
+        """Show one recipe in the controls: the form Batch receives and a Notebook figure records."""
+        self._show_recipe(data)
+        self._on_parameters_changed()
+
+    def _show_recipe(self, data: dict) -> None:
         operation = data.get("operation")
         if operation in self._operation_buttons:
             self._operation_buttons[operation].setChecked(True)
@@ -1060,8 +1070,11 @@ class ReductionTab(BaseImageTab):
         def _set(key, value):
             widget = widgets.get(key)
             if widget is not None and value is not None:
+                value = float(value)
                 widget.blockSignals(True)
-                widget.setValue(float(value))
+                # A recorded number outside the usual range is shown as it is, never clamped.
+                widget.setRange(min(widget.minimum(), value), max(widget.maximum(), value))
+                widget.setValue(value)
                 widget.blockSignals(False)
 
         _set("bins_relative", data.get("bins_relative"))
@@ -1083,10 +1096,64 @@ class ReductionTab(BaseImageTab):
                 _set("q_min", q_min)
                 _set("q_max", q_max)
 
-        self._set_scale(str(data.get("scale", "linear")))
+        if "scale" in data:
+            self._set_scale(str(data["scale"]))
 
-        self._on_parameters_changed()
-        self.parent_app.show_status(tr("reduction.status.recipe_applied"))
+    def settings(self) -> dict:
+        """Everything this tab contributes to an analysis, so it can be shown again later."""
+        return {
+            "operation": self._selected_operation(),
+            "scale": self._current_scale(),
+            "controls": {
+                operation: {
+                    key: widget.isChecked() if isinstance(widget, QCheckBox) else widget.value()
+                    for key, widget in widgets.items()
+                }
+                for operation, widgets in self._operation_param_widgets.items()
+            },
+            "calibration_source": self.calibration_source_combo.currentData(),
+            "mask_source": self.mask_source_combo.currentData(),
+            "custom_calibration": (self._custom_calibration, self._custom_calibration_label),
+            "custom_mask": (self._custom_mask, self._custom_mask_label),
+        }
+
+    def restore_settings(self, settings: dict) -> None:
+        """Show saved settings; a part that is not given stays as it is.
+
+        ``recipe`` is a recipe in the form ``apply_recipe`` takes. The preview is not drawn
+        here: settings arrive together with a calibration and a mask, and the shell draws once.
+        """
+        self._building_controls = True
+        try:
+            if "custom_calibration" in settings:
+                self._custom_calibration, self._custom_calibration_label = settings["custom_calibration"]
+            if "custom_mask" in settings:
+                self._custom_mask, self._custom_mask_label = settings["custom_mask"]
+            for combo, key in (
+                (self.calibration_source_combo, "calibration_source"), (self.mask_source_combo, "mask_source"),
+            ):
+                index = combo.findData(settings.get(key))
+                if index >= 0:
+                    combo.setCurrentIndex(index)
+            for operation, values in settings.get("controls", {}).items():
+                for key, value in values.items():
+                    widget = self._operation_param_widgets[operation][key]
+                    if isinstance(widget, QCheckBox):
+                        widget.setChecked(bool(value))
+                    else:
+                        widget.setRange(min(widget.minimum(), value), max(widget.maximum(), value))
+                        widget.setValue(value)
+            if settings.get("operation") in self._operation_buttons:
+                self._operation_buttons[settings["operation"]].setChecked(True)
+            if "scale" in settings:
+                self._set_scale(settings["scale"])
+            if "recipe" in settings:
+                self._show_recipe(settings["recipe"])
+        finally:
+            self._building_controls = False
+        self._sync_operation_group_visibility()
+        self._refresh_source_status()
+        self._settings_changed()
 
 
     def export_recipe(self):
@@ -1371,8 +1438,10 @@ class ReductionTab(BaseImageTab):
             color=plot_style.line_color, line_width=min(8.0, max(1.0, plot_style.line_width)),
         )})
         try:
+            # The figure records the q range as the recipe states it: none while it follows the calibration.
+            q_min, q_max = self._q_plot_bounds()
             figure = reduction_figure(
-                self._current_request, self._current_result,
+                replace(self._current_request, q_min=q_min, q_max=q_max), self._current_result,
                 title=tr(f"reduction.operation.{self._current_result.operation}"), state=state,
             )
             self.parent_app.add_to_notebook(figure)

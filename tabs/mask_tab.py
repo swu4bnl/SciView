@@ -1427,6 +1427,12 @@ class MaskApp(BaseImageTab):
         self._update_layer_list()
         self.layer_list.setCurrentRow(self._list_row_for_layer(current_row + 1))
     
+    def set_layers(self, layers) -> None:
+        """Replace the layer stack and publish the mask it composes."""
+        self.mask_layers = list(layers)
+        self._update_layer_list()
+        self._update_combined_mask()
+
     def get_session_state(self) -> dict:
         """Serialize mask layers (as compressed arrays) for restart restore."""
         if not self.mask_layers:

@@ -38,6 +38,7 @@ from sciview.interfaces.stable_qt.tools.ring_center import RingCenterCalculator
 from sciview.session.session_cache import choose_path
 from sciview.processing.calibration_geometry import q_to_pixel_radius
 from sciview.processing.calibration_profiles import compute_calibration_profiles
+from sciview.processing.provenance import geometry_values
 from sciview.profiles.cms_profile import DEFAULT_CALIBRATION, get_file_status as get_profile_file_status
 from sciview.settings.app_settings import MASK_BASE_DIR, PHYSICAL_CONSTANTS
 from sciview.calibration.io import build_calibration_payload, write_calibration_yaml
@@ -629,22 +630,8 @@ class CalibrationApp(BaseImageTab):
         self.spin_wl_ang.blockSignals(False)
         self._schedule_calibration_update()
 
-    def get_session_state(self) -> dict:
-        """Serialize calibration parameters for restart restore."""
+    def _geometry_fields(self) -> dict:
         return {
-            "wavelength_A": self.spin_wl_ang.value(),
-            "beam_x": self.spin_x.value(),
-            "beam_y": self.spin_y.value(),
-            "det_orient": self.spin_orient.value(),
-            "det_tilt": self.spin_tilt.value(),
-            "det_phi": self.spin_phi.value(),
-            "distance_m": self.spin_dist.value(),
-            "pixel_size_um": self.spin_pixel.value(),
-        }
-
-    def restore_session_state(self, state: dict) -> None:
-        """Restore calibration parameters from the last saved session."""
-        mapping = {
             "wavelength_A": self.spin_wl_ang,
             "beam_x": self.spin_x,
             "beam_y": self.spin_y,
@@ -654,10 +641,44 @@ class CalibrationApp(BaseImageTab):
             "distance_m": self.spin_dist,
             "pixel_size_um": self.spin_pixel,
         }
-        for key, spin in mapping.items():
+
+    def get_session_state(self) -> dict:
+        """Serialize calibration parameters for restart restore."""
+        return {key: self._geometry_value(key) for key in self._geometry_fields()}
+
+    def restore_session_state(self, state: dict) -> None:
+        """Restore calibration parameters from the last saved session."""
+        for key, spin in self._geometry_fields().items():
             value = state.get(key)
             if value is not None:
                 spin.setValue(float(value))
+
+    def show_geometry(self, calibration) -> None:
+        """Show a calibration's numbers in the fields; showing them is not an edit."""
+        self.show_values(geometry_values(calibration))
+
+    def show_values(self, geometry: dict) -> None:
+        """Show these numbers in the fields, as read earlier with ``get_session_state``."""
+        self._shown_geometry = dict(geometry)
+        for key, spin in self._geometry_fields().items():
+            value = self._shown_geometry.get(key)
+            if value is None:
+                continue
+            spin.blockSignals(True)
+            spin.setRange(min(spin.minimum(), value), max(spin.maximum(), value))
+            spin.setValue(value)
+            spin.blockSignals(False)
+        self.spin_energy_ev.blockSignals(True)
+        self.spin_energy_ev.setValue(HC_E / self.spin_wl_ang.value())
+        self.spin_energy_ev.blockSignals(False)
+
+    def _geometry_value(self, key: str) -> float:
+        """A field that still displays a shown number stands for that number, not its rounding."""
+        spin = self._geometry_fields()[key]
+        shown = getattr(self, "_shown_geometry", {}).get(key)
+        if shown is not None and abs(spin.value() - shown) <= 0.5 * 10 ** -spin.decimals() * (1 + 1e-9):
+            return shown
+        return spin.value()
 
 
     def _draw_standard_lines(self):
@@ -776,13 +797,14 @@ class CalibrationApp(BaseImageTab):
             self.image_data.calibration.width = width
             self.image_data.calibration.height = height
 
-            self.image_data.calibration.set_beam_position(self.spin_x.value(), self.spin_y.value())
-            self.image_data.calibration.set_angles(det_orient=self.spin_orient.value(), 
-                                        det_tilt=self.spin_tilt.value(), 
-                                        det_phi=self.spin_phi.value())
-            self.image_data.calibration.set_distance(self.spin_dist.value())
-            self.image_data.calibration.set_pixel_size(pixel_size_um=self.spin_pixel.value())
-            self.image_data.calibration.set_wavelength(self.spin_wl_ang.value())
+            value = self._geometry_value
+            self.image_data.calibration.set_beam_position(value("beam_x"), value("beam_y"))
+            self.image_data.calibration.set_angles(det_orient=value("det_orient"),
+                                        det_tilt=value("det_tilt"),
+                                        det_phi=value("det_phi"))
+            self.image_data.calibration.set_distance(value("distance_m"))
+            self.image_data.calibration.set_pixel_size(pixel_size_um=value("pixel_size_um"))
+            self.image_data.calibration.set_wavelength(value("wavelength_A"))
 
             self.image_data.calibration.clear_maps()
 

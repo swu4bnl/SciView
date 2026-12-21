@@ -14,6 +14,7 @@ import tomllib
 import logging
 import base64
 import binascii
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 # Load conda-forge FreeType before the PyPI Qt wheel binds the system one on Linux;
@@ -53,7 +54,7 @@ sys.path.insert(0, os.path.join(app_dir, 'src'))
 
 from PyQt6.QtWidgets import (
     QApplication, QHBoxLayout, QMainWindow, QMessageBox, QPushButton, QTabWidget, QLabel,
-    QWidget, QMenu, QTabBar, QToolButton,
+    QWidget, QMenu, QTabBar, QToolButton, QVBoxLayout,
 )
 from PyQt6.QtGui import QAction, QIcon
 from PyQt6.QtCore import Qt, QEvent, QThread, QTimer, QByteArray
@@ -98,6 +99,7 @@ class SciAnaApp(QMainWindow):
         self._closing_browser_workers = False
         self._switching_to_notebook = False
         self._theme_preference = None
+        self._redraw_held = False
         self._return_window_mode = "windowed"
 
         # Shared application state
@@ -117,9 +119,17 @@ class SciAnaApp(QMainWindow):
             "source": "",
         }
         
-        # Tab widget
+        # Tab widget, under the strip that names the Notebook figure the tabs are working on.
         self.tab_widget = QTabWidget()
-        self.setCentralWidget(self.tab_widget)
+        from sciview.interfaces.stable_qt.widgets.figure_edit import FigureEdit
+        self.figure_edit = FigureEdit(self)
+        workspace = QWidget()
+        workspace_layout = QVBoxLayout(workspace)
+        workspace_layout.setContentsMargins(0, 0, 0, 0)
+        workspace_layout.setSpacing(0)
+        workspace_layout.addWidget(self.figure_edit)
+        workspace_layout.addWidget(self.tab_widget, 1)
+        self.setCentralWidget(workspace)
         self._last_tab_index = -1
         self._tab_icon_keys = {}
         # Rarely used tabs stay hidden, and unbuilt until first opened from the More menu.
@@ -670,12 +680,9 @@ class SciAnaApp(QMainWindow):
             if key == "results" and not self.tab_widget.widget(index).confirm_close():
                 event.ignore()
                 return
+        # The session keeps the scientist's own settings, not those of a figure being edited.
+        self.figure_edit.leave()
         for index, icon_key in self._tab_icon_keys.items():
-            if icon_key == "batch":
-                panel = getattr(self.tab_widget.widget(index), "analyses", None)
-                if panel:
-                    for worker in panel.jobs:
-                        worker.cancel()
             if icon_key in {"image_browser", "results"}:
                 self.tab_widget.widget(index).close()
         workers = [
@@ -865,18 +872,30 @@ class SciAnaApp(QMainWindow):
             self._switching_to_notebook = False
         return results
 
-    def explore_waterfall(self, paths=None, *, figure=None):
-        """Open the experiment's workflows without publishing another Browser image."""
-        self._switching_to_notebook = True
+    def new_waterfall(self, *, choose_images=False):
+        """Set up a Waterfall of the images selected in Image Browser; ``choose_images`` starts there."""
         try:
-            batch = self.processing_tab("batch")
-            batch.modes.setCurrentWidget(batch.analyses)
-            self.tab_widget.setCurrentWidget(batch)
-            batch.analyses.open(paths, figure)
+            self.figure_edit.begin_new(choose_images)
         except Exception as exc:
             self.report_error(str(exc), exc)
-        finally:
-            self._switching_to_notebook = False
+
+    def edit_figure(self, key: str):
+        """Show a Notebook figure's calibration, mask and recipe in the scientific tabs."""
+        try:
+            self.figure_edit.begin(key)
+        except Exception as exc:
+            self.report_error(str(exc), exc)
+
+    def use_calibration(self, calibration):
+        """Make one calibration the shared one, sized for the image on screen and shown in Calibration."""
+        image = self.image_data
+        if hasattr(image, "calibration") and getattr(image, "data", None) is not None:
+            height, width = image.data.shape[:2]
+            calibration.set_image_size(width, height=height)
+            calibration.clear_maps()
+            image.calibration = calibration
+        self.processing_tab("calibration").show_geometry(calibration)
+        self.publish_shared_calibration(calibration)
 
     def add_to_notebook(self, scientific_object) -> None:
         """Insert a processed result into the active notebook and show it."""
@@ -949,8 +968,20 @@ class SciAnaApp(QMainWindow):
         """Return shared mask object used by analysis tabs."""
         return self.mask
 
+    @contextmanager
+    def one_redraw(self):
+        """Several shared settings change together: the tab on screen draws once, when they are all set."""
+        self._redraw_held = True
+        try:
+            yield
+        finally:
+            self._redraw_held = False
+            self.sync_tabs_from_shared()
+
     def sync_tabs_from_shared(self, source_tab=None):
         """Push shared state into tabs and request redraws."""
+        if self._redraw_held:
+            return
         current_tab = self.tab_widget.currentWidget()
         for i in range(self.tab_widget.count()):
             tab = self.tab_widget.widget(i)
@@ -1033,6 +1064,7 @@ class SciAnaApp(QMainWindow):
                     print(f"DEBUG: Error auto-publishing image from previous tab: {e}")
 
         self._render_current_tab_from_shared()
+        self.figure_edit.selection_changed()
 
     def _render_current_tab_from_shared(self, *_args):
         """Render shared image data when a tab becomes active."""
@@ -1529,6 +1561,7 @@ def create_application():
     try:
         from tabs.image_browser_tab import ImageBrowserApp
         image_browser_tab = ImageBrowserApp(main_window)
+        image_browser_tab.selection_changed.connect(main_window.figure_edit.selection_changed)
         main_window.add_tab(image_browser_tab, tr('shell.image_browser'), icon_key="image_browser")
         _tab_done(t0)
     except ImportError as e:

@@ -75,24 +75,15 @@ notebook.label_note:
 notebook.back:
   text: "Back to Notebook"
   context: "Leave the expanded plot editor, retaining its adjustments in the document."
-notebook.document:
-  text: "Document"
-  context: "Compact menu for creating, opening and saving a copy of the notebook."
 notebook.outline:
   text: "Outline"
   context: "Toggle the notebook navigation outline."
-notebook.outline.tooltip:
-  text: "Headings and scientific plots in this document."
-  context: "Explains the notebook outline navigation list."
 notebook.untitled_heading:
   text: "Untitled heading"
   context: "Outline label for an empty document heading."
 notebook.resize:
   text: "Resize plot (arrow keys or drag)"
   context: "Drag the plot corner continuously between half and full document width; up/down adjusts height."
-notebook.insert:
-  text: "Insert block"
-  context: "Slash menu for writing and scientific plot insertion."
 notebook.placeholder:
   text: "Write notes, or type / to insert a block…"
   context: "Hint shown only in an empty document."
@@ -123,11 +114,6 @@ notebook.empty_add_image:
 notebook.empty_add_image_detail:
   text: "Choose an image for this document."
   context: "Explains the empty notebook image action."
-notebook.curve_summary:
-  text: "{count} curves · Interactive scientific result"
-  context: "Concise scientific content summary below a notebook plot title."
-  placeholders:
-    count: "Number of successfully reduced curves."
 notebook.new:
   text: "New"
   context: "Start a new notebook after resolving unsaved changes."
@@ -187,21 +173,6 @@ notebook.intensity:
 notebook.hover_map:
   text: "Move over the map for values"
   context: "Idle coordinate readout below an intensity-map figure."
-notebook.heading:
-  text: "Heading"
-  context: "Make the selected document block a heading."
-notebook.notes:
-  text: "Notes"
-  context: "Insert an empty paragraph."
-notebook.list:
-  text: "List"
-  context: "Create a bullet list in the document."
-notebook.up:
-  text: "Move up"
-  context: "Move the selected document block earlier."
-notebook.down:
-  text: "Move down"
-  context: "Move the selected document block later."
 notebook.move:
   text: "Drag to reorder"
   context: "Handle for moving a document block without triggering plot gestures."
@@ -248,20 +219,6 @@ notebook.unsaved:
 notebook.unsaved_detail:
   text: "Save your notebook before continuing?"
   context: "Save, discard or cancel the pending action."
-notebook.pending_edits:
-  text: "Changes waiting for Update"
-  context: "Title of the question asked before closing or replacing a saved notebook whose figures hold edited inputs that Update has not applied."
-notebook.pending_edits_detail:
-  text: "{figures}: the edited inputs have not been applied and are not saved. Cancel to go back and update the plot."
-  context: "Names the figures whose edited inputs would be lost by closing or replacing the notebook; Cancel and Update are button names."
-  placeholders:
-    figures: "Quoted figure titles separated by commas."
-notebook.saved_pending:
-  text: "Notebook saved: {path}. Not included: edited inputs of {figures}, which wait for Update."
-  context: "Successful notebook save while some figures hold edited inputs that Update has not applied; Update is a button name."
-  placeholders:
-    path: "Saved Markdown file."
-    figures: "Quoted figure titles separated by commas."
 notebook.outline_heading:
   text: "On this page"
   context: "Heading for the document outline rail."
@@ -381,681 +338,49 @@ notebook.mark:
 notebook.undo_mark:
   text: "Undo mark"
   context: "Remove the most recent figure annotation."
-notebook.processing_section:
-  text: "Processing"
-  context: "Side panel of a curve figure, and the button that opens it: method, calibration and mask."
-notebook.processing_changes_waiting:
-  text: "Changes waiting"
-  context: "Indicator that a figure has edited inputs not yet applied to its curves."
-notebook.processing_reset:
-  text: "Reset"
-  context: "Button discarding a figure's waiting input edits without recalculating."
-notebook.processing_reset_hint:
-  text: "Return the files and settings to what the plot uses. Nothing is recalculated."
-  context: "Tooltip of the button discarding a figure's waiting input edits."
-notebook.processing_update:
-  text: "Update"
-  context: "Button recalculating one figure with the files and settings shown in that figure."
-notebook.processing_update_hint:
-  text: "Recalculate this figure with the files and settings shown here. Marks on its curves are cleared. Other figures and the Reduction tab are not changed."
-  context: "Tooltip of the per-figure Update button; marks index samples of the replaced curves; Reduction is the name of the processing tab."
-notebook.processing_running:
-  text: "Calculating…"
-  context: "State shown while a figure's recalculation is running."
-notebook.processing_unavailable:
-  text: "Read-only · cannot be recalculated here"
-  context: "Short state label below a curve figure whose inputs cannot be edited in the Notebook."
-notebook.processing_unavailable_reason:
-  text: "This figure can be read but not recalculated here. It was added from Reduction, or its file does not record the calibration and mask a Waterfall needs. To try other settings, insert a new Waterfall."
-  context: "Explanation in the Processing panel of a single curve added from Reduction, or of a figure from an older notebook file; Reduction is a tab name and Waterfall the figure type inserted in the Notebook."
-notebook.processing_caption:
-  text: "{operation} · {files} · {parameter} {value}"
-  context: "Status line below a plot naming the calculation that produced the visible curves."
-  placeholders:
-    operation: "Localized reduction operation."
-    files: "Localized source file count."
-    parameter: "Localized name of the binning parameter."
-    value: "Parameter value that produced the curves."
-notebook.processing_caption_plain:
-  text: "{operation} · {files}"
-  context: "Status line below a plot for a calculation without a binning parameter."
-  placeholders:
-    operation: "Localized reduction operation."
-    files: "Localized source file count."
-notebook.processing_file_count:
-  text: "{count} files"
-  context: "Number of source image files of a figure, two or more."
-  placeholders:
-    count: "Number of source files."
-notebook.processing_file_count_one:
-  text: "1 file"
-  context: "A figure calculated from a single source image file."
-notebook.processing_mask_none:
-  text: "No mask"
-  context: "Summary fragment: the calculation used every detector pixel."
-notebook.processing_files:
-  text: "Source files"
-  context: "Row label for the detector image files a figure was calculated from."
-notebook.processing_calibration:
-  text: "Calibration"
-  context: "Row label for the detector geometry used to calculate a figure."
-notebook.processing_mask:
-  text: "Mask"
-  context: "Row label for the detector mask used to calculate a figure."
-notebook.processing_sector:
-  text: "Sector angles"
-  context: "Row label for the azimuthal range of a sector average."
-notebook.processing_sector_value:
-  text: "{start}° to {end}°"
-  context: "Azimuthal range of a sector average in degrees."
-  placeholders:
-    start: "Start angle in degrees."
-    end: "End angle in degrees."
-notebook.processing_unknown:
-  text: "Unknown"
-  context: "Value of a processing fact the saved figure does not record."
-notebook.processing_from_calibration_tab:
-  text: "From the Calibration tab"
-  context: "Calibration source: the shared calibration of the Calibration tab when the figure was calculated."
-notebook.processing_from_mask_tab:
-  text: "From the Mask Editing tab"
-  context: "Mask source: the shared mask of the Mask Editing tab when the figure was calculated."
-notebook.processing_custom_file:
-  text: "Custom file: {name}"
-  context: "Calibration or mask source loaded from a file in the Reduction tab."
-  placeholders:
-    name: "File name."
-notebook.processing_custom:
-  text: "Custom file"
-  context: "Calibration or mask source loaded from a file whose name was not recorded."
-notebook.processing_mask_excluded:
-  text: "Applied · {count} px excluded"
-  context: "Mask row value with the number of detector pixels left out of the calculation."
-  placeholders:
-    count: "Excluded pixel count."
-notebook.processing_mask_not_applied:
-  text: "Not applied"
-  context: "Mask row value when the calculation used every detector pixel."
-notebook.processing_fact:
-  text: "{label}: {value}"
-  context: "One detail line of a processing row, such as a geometry value with its unit."
-  placeholders:
-    label: "Localized name of the fact."
-    value: "Value with unit, or the localized word for unknown."
-notebook.processing_source:
-  text: "Source"
-  context: "Detail label for where a calibration or mask came from."
-notebook.processing_wavelength:
-  text: "Wavelength"
-  context: "Detail label for the X-ray wavelength of the calibration."
-notebook.processing_distance:
-  text: "Detector distance"
-  context: "Detail label for the sample-to-detector distance."
-notebook.processing_beam_center:
-  text: "Beam center (x, y)"
-  context: "Detail label for the direct-beam position in detector pixels."
-notebook.processing_pixel_size:
-  text: "Pixel size"
-  context: "Detail label for the detector pixel size."
-notebook.processing_detector:
-  text: "Detector size"
-  context: "Detail label for the detector dimensions in pixels, width by height."
-notebook.processing_default_value:
-  text: "{value} (default)"
-  context: "A parameter value the processing backend derived because none was set explicitly."
-  placeholders:
-    value: "Derived value."
-notebook.processing_busy:
-  text: "Another figure is calculating. Try again when it has finished."
-  context: "Refusal shown below a figure when Generate Plot or Update is requested while a different figure's job runs."
-notebook.processing_running_edit:
-  text: "Wait for this figure's calculation to finish before changing its settings."
-  context: "Refusal of an input edit or reset while that figure is being calculated."
-notebook.processing_cancelled:
-  text: "Update was cancelled. The plot still shows the previous result."
-  context: "Outcome shown below a figure after its recalculation was cancelled."
-notebook.processing_incomplete:
-  text: "Update was not applied: {good} of {total} files succeeded ({name}: {error}). The plot still shows the previous result."
-  context: "Outcome after a recalculation in which some source files failed; names the first failure."
-  placeholders:
-    good: "Successful file count."
-    total: "Requested file count."
-    name: "First failed file name."
-    error: "Backend explanation for that file."
-notebook.processing_failed:
-  text: "Update failed ({error}). The plot still shows the previous result."
-  context: "Outcome after a recalculation could not run or its result was rejected."
-  placeholders:
-    error: "Error details."
-notebook.generate_failed:
-  text: "Could not generate the plot: {error}"
-  context: "Outcome below a figure whose first calculation could not run or whose result was rejected."
-  placeholders:
-    error: "Error details."
-notebook.generate_cancelled:
-  text: "Cancelled. Nothing was generated."
-  context: "Outcome below a figure whose first calculation was cancelled."
-notebook.generate_incomplete:
-  text: "Nothing was generated: {good} of {total} files succeeded ({name}: {error})."
-  context: "Outcome below a figure whose first calculation failed for some source files; names the first failure."
-  placeholders:
-    good: "Successful file count."
-    total: "Requested file count."
-    name: "First failed file name."
-    error: "Backend explanation for that file."
-notebook.processing_unknown_field:
-  text: "This choice is no longer available. Choose again."
-  context: "Shown below a figure when the page asked for a setting, calibration or mask that the figure no longer offers."
-notebook.processing_operation_unknown:
-  text: "Calculation not recorded"
-  context: "Stands in for the reduction operation in a figure's summary when the saved figure does not record it."
-notebook.processing_file_count_partial:
-  text: "{good} of {total} files"
-  context: "Source file count of a figure whose run was cancelled or partly failed: files with a curve out of files requested."
-  placeholders:
-    good: "Number of files that produced a curve."
-    total: "Number of files requested."
-notebook.processing_file_failed:
-  text: "{name} · failed: {error}"
-  context: "Source file line for a file whose reduction failed, with the reason."
-  placeholders:
-    name: "File name."
-    error: "Short failure reason."
-notebook.processing_file_not_processed:
-  text: "{name} · not processed"
-  context: "Source file line for a file the run did not reach before it was cancelled."
-  placeholders:
-    name: "File name."
-notebook.processing_calibration_none:
-  text: "Not used · pixel coordinates"
-  context: "Calibration row value for a curve reduced without a calibration, in detector pixel coordinates."
-notebook.processing_points_label:
-  text: "Points per curve"
-  context: "Row label for the number of sampled points in each curve of a figure."
-notebook.processing_points:
-  text: "{count} points per curve"
-  context: "Status line fragment giving the number of sampled points in each curve."
-  placeholders:
-    count: "Point count, or a range when curves differ."
-notebook.processing_range:
-  text: "{minimum}–{maximum}"
-  context: "Range of point counts when the curves of a figure differ."
-  placeholders:
-    minimum: "Smallest count."
-    maximum: "Largest count."
-notebook.processing_caption_points:
-  text: "{caption} · {points}"
-  context: "Status line below a plot: the calculation followed by the sampling of its curves."
-  placeholders:
-    caption: "Localized calculation summary."
-    points: "Localized points-per-curve text."
-notebook.processing_incomplete_state:
-  text: "Incomplete · Update runs all files again"
-  context: "State of a figure inserted from a cancelled or partly failed run; says what its Update button will do."
-notebook.processing_updated:
-  text: "Updated “{title}”: {caption}"
-  context: "Status bar confirmation after a figure's Update succeeded, naming the figure and what it now shows."
-  placeholders:
-    title: "Figure title."
-    caption: "Localized calculation summary with the applied value."
 notebook.figure_unlinked:
   text: "This figure does not record how it was calculated. It is shown as saved; its curves cannot be selected one by one."
   context: "Status bar note after selecting a curve figure from an older notebook whose saved record is incomplete."
 notebook.insert_waterfall:
-  text: "Analyses"
-  context: "Notebook navigation to analysis."
-notebook.panel_data:
-  text: "Data"
-  context: "Side panel of a Waterfall figure, and the button that opens it: the detector image files in curve order."
-notebook.panel_close:
-  text: "Close panel"
-  context: "Accessible label and tooltip of the button closing a figure's Data or Processing panel."
-notebook.data_add:
-  text: "Add files…"
-  context: "Button in a figure's Data panel that opens a file dialog for detector images."
-notebook.data_remove:
-  text: "Remove"
-  context: "Accessible label and tooltip of the button removing one file from a figure's Data panel."
-notebook.data_move_up:
-  text: "Move up"
-  context: "Accessible label and tooltip of the button moving a file earlier in a figure's Data panel; curve order follows."
-notebook.data_move_down:
-  text: "Move down"
-  context: "Accessible label and tooltip of the button moving a file later in a figure's Data panel; curve order follows."
-notebook.method:
-  text: "Method"
-  context: "Label of the choice between circular and sector averaging in a figure's Processing panel."
-notebook.input_import:
-  text: "Import…"
-  context: "Button opening a file dialog for a calibration or mask file used by this figure only."
-notebook.input_add_files:
-  text: "Add detector images"
-  context: "Title of the file dialog adding detector images to a Waterfall figure."
-notebook.input_image_filter:
-  text: "Detector images (*.tif *.tiff);;All files (*)"
-  context: "File filter of the dialog adding detector images to a Waterfall figure; keep the Qt filter syntax."
-notebook.input_load_failed:
-  text: "Could not use that file: {error}"
-  context: "Shown below a figure when an imported calibration or mask file, or an added image, could not be read."
-  placeholders:
-    error: "Error details."
-notebook.input_beam_x:
-  text: "Beam center x (px)"
-  context: "Field for this figure's horizontal direct-beam position in detector pixels."
-notebook.input_beam_y:
-  text: "Beam center y (px)"
-  context: "Field for this figure's vertical direct-beam position in detector pixels."
-notebook.input_distance:
-  text: "Detector distance (m)"
-  context: "Field for this figure's sample-to-detector distance in metres."
-notebook.input_calibration_tab:
-  text: "Calibration tab"
-  context: "Name, in a figure's calibration list and caption, of the calibration currently held by the Calibration tab."
-notebook.input_mask_tab:
-  text: "Mask Editing tab"
-  context: "Name, in a figure's mask list and caption, of the mask currently held by the Mask Editing tab."
-notebook.input_saved:
-  text: "Saved with this figure"
-  context: "Name of a calibration or mask that a figure holds without a recorded file name."
-notebook.input_kept:
-  text: "{name} · this figure's copy"
-  context: "List entry for a figure's own calibration or mask when the session offers a different one under the same name."
-  placeholders:
-    name: "Name of the calibration or mask."
-notebook.calibration_choose:
-  text: "Choose a calibration…"
-  context: "Empty entry of a figure's calibration list while none is selected."
-notebook.calibration_restore:
-  text: "Restore"
-  context: "Button returning this figure's beam center and distance to the values of the selected calibration."
-notebook.calibration_restore_hint:
-  text: "Return beam center and distance to the values of the selected calibration."
-  context: "Tooltip of the Restore button below a figure's calibration fields."
-notebook.mask_none:
-  text: "No mask"
-  context: "Empty entry of a figure's mask list while no mask is selected."
-notebook.mask_apply:
-  text: "Apply mask"
-  context: "Checkbox turning the selected mask off and on for this figure without forgetting it."
-notebook.mask_detail:
-  text: "{width} × {height} px · {count} px excluded"
-  context: "Identifying line below a figure's mask choice: mask size and how many detector pixels it excludes."
-  placeholders:
-    width: "Mask width in pixels."
-    height: "Mask height in pixels."
-    count: "Excluded pixel count."
-notebook.generate:
-  text: "Generate Plot"
-  context: "Button running a Waterfall figure's first calculation with the files and settings shown in that figure."
-notebook.generate_hint:
-  text: "Calculate the curves from the files and settings shown in this figure."
-  context: "Tooltip of the Generate Plot button."
-notebook.setup_caption:
-  text: "Set up the inputs, then generate the plot."
-  context: "Line below a Waterfall figure that has not been calculated; Generate Plot is the button beside it."
-notebook.setup_origin:
-  text: "These settings apply only to this figure."
-  context: "A new figure owns its settings."
-
-notebook.detector_check:
-  text: "Detector check"
-  context: "Heading of the detector image preview showing a figure's beam center, mask and integration region."
-notebook.preview_legend:
-  text: "Red: masked. Dimmed: outside the integration region. Cross: beam center."
-  context: "Legend below the detector check image."
-notebook.preview_loading:
-  text: "Drawing the detector check…"
-  context: "Shown in place of the detector check image while it is being drawn."
-notebook.preview_share:
-  text: "{percent}% of the pixels of {name} are integrated."
-  context: "Note below the detector check: the share of the selected image inside the integration region and outside the mask."
-  placeholders:
-    percent: "Percentage of detector pixels that take part."
-    name: "File name of the image shown."
-notebook.preview_center_outside:
-  text: "The beam center is outside the image."
-  context: "Added to the detector check note when the cross marking the beam center cannot be drawn."
-notebook.preview_unavailable:
-  text: "The detector check could not be drawn: {error}"
-  context: "Shown in place of the detector check image when the selected file cannot be read or previewed."
-  placeholders:
-    error: "Error details."
-notebook.sector_truncated:
-  text: "Part of this sector lies across the ±180° boundary of the backend's angle map and is not integrated. The detector check shows the region that is used."
-  context: "Note below the sector angle fields when SciAnalysis will average only part of the requested sector; Detector check is the preview heading."
+  text: "Waterfall"
+  context: "Notebook toolbar button that sets up a new Waterfall figure from the selected images."
 notebook.field_applied:
   text: "Plot uses {value}"
   context: "Note beside an edited field giving the value the curves on display were calculated with."
   placeholders:
     value: "Applied value, or the localized words for full range or unknown."
-notebook.field_full_range:
-  text: "Full range"
-  context: "Placeholder and applied-value text of an empty optional q limit: nothing is cut off."
-notebook.field_not_a_number:
-  text: "Enter a number."
-  context: "Short correction beside a field whose typed text is not a finite number."
-notebook.field_out_of_range:
-  text: "Use {minimum} to {maximum}."
-  context: "Short correction beside a field whose typed number is outside the allowed range."
-  placeholders:
-    minimum: "Smallest allowed value."
-    maximum: "Largest allowed value."
-notebook.file_missing:
-  text: "Not found"
-  context: "Short reason beside a file in a figure's Data panel that no longer exists at its path."
-notebook.file_shape:
-  text: "Different size"
-  context: "Short reason beside a file in a figure's Data panel whose detector size differs from the first readable file."
-notebook.problem_files_none:
-  text: "Add detector images to start."
-  context: "What a Waterfall figure needs before it can run: it has no files. Clicking it opens the Data panel."
-notebook.problem_file_missing:
-  text: "{name} was not found. Remove it or add it again."
-  context: "What a figure needs before it can run: one of its files no longer exists."
-  placeholders:
-    name: "File name."
-notebook.problem_files_missing:
-  text: "{count} files were not found, starting with {name}. Remove them or add them again."
-  context: "What a figure needs before it can run: several of its files no longer exist."
-  placeholders:
-    count: "Number of missing files."
-    name: "First missing file name."
-notebook.problem_file_shape:
-  text: "{name} has a different detector size from the other files. Remove it."
-  context: "What a figure needs before it can run: one file does not match the detector size of the first readable file."
-  placeholders:
-    name: "File name."
-notebook.problem_files_shape:
-  text: "{count} files have a different detector size from the first, starting with {name}. Remove them."
-  context: "What a figure needs before it can run: several files do not match the detector size of the first readable file."
-  placeholders:
-    count: "Number of mismatched files."
-    name: "First mismatched file name."
-notebook.problem_calibration_none:
-  text: "Choose a calibration."
-  context: "What a figure needs before it can run: no calibration is selected. Clicking it opens the Processing panel."
-notebook.problem_calibration_shape:
-  text: "The calibration is for {calibration} px images; these are {detector} px. Choose another calibration."
-  context: "What a figure needs before it can run: the calibration states a different detector size from the images."
-  placeholders:
-    calibration: "Detector size the calibration states, width × height."
-    detector: "Size of the selected images, width × height."
-notebook.problem_mask_shape:
-  text: "The mask is {mask} px; the images are {detector} px. Choose another mask or turn it off."
-  context: "What a figure needs before it can run: the mask does not fit the selected images."
-  placeholders:
-    mask: "Mask size, width × height."
-    detector: "Size of the selected images, width × height."
-notebook.problem_mask_all:
-  text: "The mask excludes every pixel. Choose another mask or turn it off."
-  context: "What a figure needs before it can run: the mask leaves nothing to integrate."
-notebook.problem_q_order:
-  text: "q max must be greater than q min."
-  context: "Short correction beside the q max field when the two q limits are reversed or equal."
-notebook.caption_value:
-  text: "{label} {value}"
-  context: "Caption fragment below a plot: a setting's name followed by the value the curves were calculated with."
-  placeholders:
-    label: "Localized setting name."
-    value: "Applied value."
-notebook.caption_q_range:
-  text: "q {minimum}–{maximum} Å⁻¹"
-  context: "Caption fragment below a plot: both q limits the curves were cut to."
-  placeholders:
-    minimum: "Lower q limit."
-    maximum: "Upper q limit."
-notebook.caption_q_min:
-  text: "q ≥ {minimum} Å⁻¹"
-  context: "Caption fragment below a plot: only a lower q limit was applied."
-  placeholders:
-    minimum: "Lower q limit."
-notebook.caption_q_max:
-  text: "q ≤ {maximum} Å⁻¹"
-  context: "Caption fragment below a plot: only an upper q limit was applied."
-  placeholders:
-    maximum: "Upper q limit."
-notebook.caption_calibration:
-  text: "Calibration: {name}"
-  context: "Caption fragment below a plot naming the calibration the curves were calculated with."
-  placeholders:
-    name: "Name of the calibration."
-notebook.caption_calibration_adjusted:
-  text: "Calibration: {name}, adjusted here"
-  context: "Caption fragment below a plot whose beam center or distance was corrected for this figure only."
-  placeholders:
-    name: "Name of the calibration."
-notebook.caption_mask:
-  text: "Mask: {name}"
-  context: "Caption fragment below a plot naming the mask the curves were calculated with."
-  placeholders:
-    name: "Name of the mask."
-
-# Figure-to-analysis navigation; existing scientific Qt controls are reused.
-notebook.origin_open:
-  text: "View analysis"
-  context: "Notebook navigation to analysis."
-notebook.origin_heading:
-  text: "{title} · {name}"
-  context: "Notebook figure origin and isolated Reduction workspace."
-  placeholders:
-    title: "Originating Notebook figure title"
-    name: "Detector measurement filename"
-notebook.origin_tab:
-  text: "Reduction · {title}"
-  context: "Notebook figure origin and isolated Reduction workspace."
-  placeholders:
-    title: "Originating Notebook figure title"
-notebook.origin_hide:
-  text: "Hide analysis"
-  context: "Notebook figure origin and isolated Reduction workspace."
-notebook.origin_saved_result:
-  text: "Saved result. Refresh Preview calculates with the controls shown here."
-  context: "Notebook figure origin and isolated Reduction workspace."
-notebook.origin_add_result:
-  text: "Add new result to Notebook"
-  context: "Notebook figure origin and isolated Reduction workspace."
-notebook.origin_document_replaced:
-  text: "The originating Notebook is no longer open. Reopen it before returning a result."
-  context: "Notebook figure origin and isolated Reduction workspace."
-notebook.origin_raw_unavailable:
-  text: "The saved result is available; its original detector image is needed to calculate again."
-  context: "Notebook figure origin and isolated Reduction workspace."
-notebook.origin_load_failed:
-  text: "Saved result remains available. Cannot load the original detector image: {error}"
-  context: "Notebook figure origin and isolated Reduction workspace."
-  placeholders:
-    error: "Reason the original measurement or procedure is unavailable"
-notebook.origin_shape_changed:
-  text: "The detector image dimensions differ from the saved result."
-  context: "Notebook figure origin and isolated Reduction workspace."
-notebook.origin_unsupported:
-  text: "This figure cannot yet be opened in Reduction."
-  context: "Notebook figure origin and isolated Reduction workspace."
-notebook.origin_failed:
-  text: "Cannot open the saved procedure: {error}"
-  context: "Notebook figure origin and isolated Reduction workspace."
-  placeholders:
-    error: "Reason the original measurement or procedure is unavailable"
-
-notebook.origin_choose:
-  text: "Choose the measurement to open; the Notebook collection stays intact."
-  context: "Choose one detector frame from a Notebook collection for the existing Reduction tools."
-
-notebook.origin_no_limit:
-  text: "No limit"
-  context: "Recorded scientific meaning in the figure-specific Reduction workspace."
-
-notebook.origin_calculation_unavailable:
-  text: "The calibrated calculation is unavailable; a pixel-coordinate fallback was not used."
-  context: "Recorded scientific meaning in the figure-specific Reduction workspace."
-
-notebook.origin_figure_removed:
-  text: "The originating figure is no longer in the Notebook. Export this result before closing the analysis."
-  context: "Recovery of unsaved work in a figure-specific analysis tab."
-
-notebook.origin_controls_changed:
-  text: "Controls changed. The displayed result has not been recalculated."
-  context: "Recovery of unsaved work in a figure-specific analysis tab."
-
-notebook.origin_pending_title:
-  text: "Analysis work outside the Notebook"
-  context: "Recovery of unsaved work in a figure-specific analysis tab."
-
-notebook.origin_pending_detail:
-  text: "{figures}: these analysis tabs contain work not added to the Notebook and will close with it. Saving the Notebook does not include that work. Cancel to add the results or export them first."
-  context: "Recovery of unsaved work in a figure-specific analysis tab."
-  placeholders:
-    figures: "Titles of analyses whose work has not been added to the Notebook."
-
-notebook.jump_analysis:
-  text: "Go to analysis"
-  context: "Jump to a Waterfall in this document."
 notebook.running_count:
   text: "Running · {count}"
   context: "Waterfall calculations in progress."
   placeholders:
     count: "Number running."
 
-notebook.try_settings:
-  text: "Try different settings"
-  context: "Independent Waterfall figure inputs."
-
-notebook.undo_input:
-  text: "Undo"
-  context: "Independent Waterfall figure inputs."
-
-notebook.redo_input:
-  text: "Redo"
-  context: "Independent Waterfall figure inputs."
-
-notebook.comparison:
-  text: "Comparison"
-  context: "Independent Waterfall figure inputs."
-
-notebook.workflow_new:
-  text: "New analysis"
-  context: "Named analysis in Batch."
-
-notebook.workflow_rename:
-  text: "Rename"
-  context: "Named analysis in Batch."
-
-notebook.workflow_undo:
-  text: "Undo"
-  context: "Named analysis in Batch."
-
-notebook.workflow_redo:
-  text: "Redo"
-  context: "Named analysis in Batch."
-
-notebook.workflow_save:
-  text: "Save workspace"
-  context: "Named analysis in Batch."
-
-notebook.workflow_inputs:
-  text: "Measurements"
-  context: "Named analysis in Batch."
-
-notebook.workflow_selection:
-  text: "Use Browser selection"
-  context: "Named analysis in Batch."
-
-notebook.workflow_recipe:
-  text: "Use Reduction settings"
-  context: "Named analysis in Batch."
-
-notebook.workflow_reuse:
-  text: "Reuse these settings"
-  context: "Named analysis in Batch."
-
-notebook.workflow_cancel:
-  text: "Cancel"
-  context: "Named analysis in Batch."
-
-notebook.workflow_run:
-  text: "Calculate"
-  context: "Named analysis in Batch."
-
-notebook.workflow_add:
-  text: "Add result to Notebook"
-  context: "Named analysis in Batch."
-
-notebook.workflow_back:
-  text: "Notebook"
-  context: "Named analysis in Batch."
-
-notebook.workflow_name:
-  text: "Analysis name"
-  context: "Named analysis in Batch."
-
-notebook.workflow_no_calibration:
-  text: "Calibration needed"
-  context: "Named analysis in Batch."
-
-notebook.workflow_no_mask:
-  text: "No mask"
-  context: "Named analysis in Batch."
-
-notebook.workflow_recorded:
-  text: "Recorded result"
-  context: "Named analysis in Batch."
-
-notebook.workflow_last:
-  text: "Displayed result used"
-  context: "Named analysis in Batch."
-
-notebook.workflow_exports:
-  text: "File export"
-  context: "Named analysis in Batch."
-
-notebook.workflow_title:
-  text: "Analyses"
-  context: "Named analysis in Batch."
-
-notebook.workflow_unsupported:
-  text: "Choose circular or sector averaging in Reduction."
-  context: "Named analysis in Batch."
-
-notebook.workflow_missing_mask:
-  text: "Select a custom mask in Reduction."
-  context: "Named analysis in Batch."
-
-notebook.workflow_incompatible:
-  text: "Mask and calibration have different detector dimensions."
-  context: "Detector input mismatch."
-
-notebook.workflow_history:
-  text: "History"
-  context: "Saved workflow settings."
-
-notebook.workflow_no_history:
-  text: "Save the workspace to record this analysis."
-  context: "Saved workflow settings."
-
-notebook.workflow_current:
-  text: "Current settings"
-  context: "Saved workflow settings."
-
-notebook.workflow_saved:
-  text: "Saved settings"
-  context: "Saved workflow settings."
-
-notebook.workflow_restore:
-  text: "Restore settings"
-  context: "Saved workflow settings."
-
-notebook.workflow_curves:
-  text: "Curves"
-  context: "Analysis result and resources."
-
-notebook.workflow_heatmap:
-  text: "Heatmap"
-  context: "Analysis result and resources."
-
-notebook.workflow_measurement:
-  text: "Measurement number"
-  context: "Analysis result and resources."
-
-notebook.workflow_resources:
-  text: "Reuse calibration or mask…"
-  context: "Analysis result and resources."
+notebook.edit_analysis:
+  text: "Edit analysis"
+  context: "Figure action that shows the figure's calibration, mask and recipe in the scientific tabs."
+notebook.edit_update:
+  text: "Update figure"
+  context: "Strip above the tabs while they work on one Notebook figure."
+notebook.edit_add:
+  text: "Add to Notebook"
+  context: "Strip above the tabs while they work on one Notebook figure."
+notebook.edit_revert:
+  text: "Revert"
+  context: "Strip above the tabs while they work on one Notebook figure."
+notebook.edit_close:
+  text: "Close"
+  context: "Strip above the tabs while they work on one Notebook figure."
+notebook.edit_images:
+  text: "{count} images"
+  context: "Strip above the tabs while they work on one Notebook figure."
+  placeholders:
+    count: "Number of detector images in the figure."
+notebook.edit_one_image:
+  text: "1 image"
+  context: "Strip above the tabs while they work on one Notebook figure made from a single detector image."
+notebook.edit_next:
+  text: "Next"
+  context: "Strip above the tabs while a new Waterfall is set up: go on from Image Browser to Reduction."
+notebook.edit_select_images:
+  text: "Select images"
+  context: "Strip above the tabs while a new Waterfall is set up and no image is selected in Image Browser yet."

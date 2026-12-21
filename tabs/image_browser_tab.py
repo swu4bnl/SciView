@@ -648,7 +648,9 @@ class ImageSessionManager:
 
 class ImageBrowserApp(BaseImageTab):
     """Image Browser application widget with multiple loading options"""
-    
+
+    selection_changed = pyqtSignal()
+
     def __init__(self, parent_app):
         super().__init__(parent_app)
         
@@ -2560,10 +2562,11 @@ class ImageBrowserApp(BaseImageTab):
         count = len(self.session_manager.collection.selected_paths)
         self.waterfall_button.setVisible(count > 1)
         self.waterfall_button.setText(tr("results.waterfall_selection", count=count))
+        self.selection_changed.emit()
 
     def _explore_waterfall(self):
         self._stop_folder_playback()
-        self.parent_app.explore_waterfall(self.session_manager.collection.selected_paths)
+        self.parent_app.new_waterfall()
 
     def show_source_path(self, path: str):
         """Reveal a result's raw source without changing collection membership."""

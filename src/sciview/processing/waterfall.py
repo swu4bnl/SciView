@@ -104,7 +104,7 @@ def refresh_waterfall(plot: CurveFigure, run: WaterfallRun) -> None:
     legend names and visibility belong to a source file: they follow it to its new
     position and are dropped with it.
     """
-    if run.cancelled or any(curve.result is None for curve in run.curves) or len(run.curves) != len(run.request.paths):
+    if run.cancelled or len(run.curves) != len(run.request.paths):
         raise ValueError("An incomplete run cannot replace a saved figure.")
     # Styles are indexed by the previous file order; they are placed below, once the new order is known.
     updated = notebook_waterfall(
