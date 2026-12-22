@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from PyQt6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt
+from PyQt6.QtCore import QCoreApplication, QEvent, QItemSelectionModel, QPoint, QPointF, Qt
 from PyQt6.QtGui import QMouseEvent
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QWidget
@@ -319,7 +319,7 @@ def test_pinned_playback_preserves_calculation_selection_and_rejects_incompatibl
     tab._refresh_folder_browser(force=True)
     tab.folder_files_list.setCurrentRow(0)
     tab._toggle_selected_pinned_image()
-    tab.folder_files_list.setCurrentRow(1)
+    tab.folder_files_list.setCurrentRow(1, QItemSelectionModel.SelectionFlag.ClearAndSelect)
     assert tab.folder_files_list.item(0).data(Qt.ItemDataRole.UserRole + 2)
     assert not tab.folder_files_list.item(1).data(Qt.ItemDataRole.UserRole + 2)
 
@@ -372,7 +372,7 @@ def test_file_hold_restores_flicker_after_playback_and_preserves_multiselection(
     tab._refresh_folder_browser(force=True)
     tab.folder_files_list.setCurrentRow(0)
     tab._toggle_selected_pinned_image()
-    tab.folder_files_list.setCurrentRow(1)
+    tab.folder_files_list.setCurrentRow(1, QItemSelectionModel.SelectionFlag.ClearAndSelect)
     tab.folder_files_list.item(2).setSelected(True)
     assert tab.image_viewer.source_array is arrays[0]
     selected = tab.session_manager.collection.selected_paths

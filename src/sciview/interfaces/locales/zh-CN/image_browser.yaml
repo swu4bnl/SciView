@@ -535,3 +535,6 @@ image_browser.debug.dimensions:
   placeholders:
     width: "Image width in pixels."
     height: "Image height in pixels."
+image_browser.member_row.tooltip:
+  text: "已在图中。"
+  context: "Second line of a file row's tooltip while images are checked for a Notebook figure: the figure has this file; unchecking it asks to take it out of the figure."

@@ -65,7 +65,7 @@ from sciview.processing.calibration_geometry import chi_q_to_pixel, q_to_pixel_r
 from sciview.processing.notebook_results import reduction_figure
 from sciview.processing.provenance import calibration_from_geometry, geometry_values
 from sciview.processing.reduction import (
-    ReductionBackend, ReductionRequest, recipe_request, save_reduction_result,
+    Q_AXIS_OPERATIONS, ReductionBackend, ReductionRequest, recipe_request, save_reduction_result,
 )
 from sciview.profiles.cms_profile import DEFAULT_CALIBRATION, get_calibration_class as _get_calibration_class
 from sciview.settings.app_settings import SPINBOX_CONFIG
@@ -767,14 +767,16 @@ class ReductionTab(BaseImageTab):
     def analysis_request(self, image, source: str):
         """What this tab's recipe calculates for a named file: the request Batch makes from the same recipe.
 
-        The request gets its own calibration object of that file's size, so a calculation
-        elsewhere never shares the calibration this tab is drawing with.
+        The request gets its own calibration object of that file's size and its own mask, so a
+        calculation elsewhere never shares what this tab and Mask Editing are working with.
         """
         image = np.asarray(image)
         calibration = self._selected_calibration()
         if calibration is not None:
             calibration = calibration_from_geometry(geometry_values(calibration), image.shape)
         mask = self._get_mask_array(image.shape) if self._use_mask_enabled() else None
+        if mask is not None:
+            mask = mask.copy()
         request = recipe_request(image, self._build_batch_payload(), calibration, mask, source)
         request.metadata.update(
             calibration_source=self.calibration_source_combo.currentData(),
@@ -783,6 +785,22 @@ class ReductionTab(BaseImageTab):
             mask_label=self._custom_mask_label,
         )
         return request
+
+    def analysis(self) -> dict:
+        """The calibration, mask and recipe a calculation would use now, as values that compare equal when they are."""
+        calibration = self._selected_calibration()
+        try:
+            geometry = geometry_values(calibration) if calibration is not None else None
+        except ValueError:
+            # A calibration that is being typed can be unusable for a moment.
+            geometry = None
+        mask = self._selected_mask() if self._use_mask_enabled() else None
+        recipe = self._build_batch_payload()
+        return {
+            "calibration": geometry,
+            "mask": None if mask is None else np.array(getattr(mask, "data", mask), dtype=bool),
+            "recipe": {key: value for key, value in recipe.items() if key not in ("name", "scale", "save_results")},
+        }
 
     def _build_request(self):
         image = self._get_image_array()
@@ -793,7 +811,8 @@ class ReductionTab(BaseImageTab):
         mask = self._get_mask_array(shape)
 
         operation = self._selected_operation()
-        q_min, q_max = self._op_float("q_min"), self._op_float("q_max")
+        # The preview is calculated over the recipe's q range, like every other use of the recipe.
+        q_min, q_max = self._q_plot_bounds() if operation in Q_AXIS_OPERATIONS else (None, None)
 
         kwargs = dict(
             image=image,
@@ -826,8 +845,10 @@ class ReductionTab(BaseImageTab):
             },
         )
 
-        if operation in {"circular_average", "sector_average"} and q_max is not None:
-            kwargs["radius_max"] = float(self._q_to_pixels(q_max))
+        # Without SciAnalysis the profile is in pixels and ends at the radius of the q field's upper value.
+        shown_q_max = self._op_float("q_max")
+        if operation in {"circular_average", "sector_average"} and shown_q_max is not None:
+            kwargs["radius_max"] = float(self._q_to_pixels(shown_q_max))
 
         return ReductionRequest(**kwargs)
 
@@ -1438,10 +1459,8 @@ class ReductionTab(BaseImageTab):
             color=plot_style.line_color, line_width=min(8.0, max(1.0, plot_style.line_width)),
         )})
         try:
-            # The figure records the q range as the recipe states it: none while it follows the calibration.
-            q_min, q_max = self._q_plot_bounds()
             figure = reduction_figure(
-                replace(self._current_request, q_min=q_min, q_max=q_max), self._current_result,
+                self._current_request, self._current_result,
                 title=tr(f"reduction.operation.{self._current_result.operation}"), state=state,
             )
             self.parent_app.add_to_notebook(figure)

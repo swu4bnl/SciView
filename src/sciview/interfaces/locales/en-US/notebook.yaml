@@ -1,26 +1,9 @@
 notebook.untitled:
   text: "Untitled notebook"
   context: "Document without a saved filename."
-notebook.figure_section:
-  text: "Figure"
-  context: "Inspector section for global figure elements, independent of plot type."
-notebook.curves_section:
-  text: "Curves"
-  context: "Inspector section for measurement visibility and default curve appearance."
 notebook.waterfall_section:
   text: "Waterfall"
   context: "Replaceable plot-type-specific inspector section."
-notebook.default_appearance:
-  text: "Default appearance"
-  context: "Collapsed disclosure for default curve line style and thickness."
-notebook.visible_curves:
-  text: "{count} visible"
-  context: "Number of visible measurements in the current figure."
-  placeholders:
-    count: "Number of visible processed measurement curves."
-notebook.line:
-  text: "Line"
-  context: "Shared heading for a curve's color, style, width and opacity controls."
 notebook.style:
   text: "Style"
   context: "Line pattern within a shared line appearance group."
@@ -33,9 +16,6 @@ notebook.edit_title_hint:
 notebook.edit_axis_hint:
   text: "Click to edit axis label and units"
   context: "Tooltip on an editable axis title itself."
-notebook.edit_legend_hint:
-  text: "Click to rename measurement"
-  context: "Tooltip on an editable legend name; followed by the source path."
 notebook.scaling_hint:
   text: "Scale displayed intensity; source data stays unchanged."
   context: "Tooltip clarifying that curve scaling only changes presentation."
@@ -56,25 +36,13 @@ notebook.y_units:
   context: "Presentation units, not a data conversion."
 notebook.legend:
   text: "Legend"
-  context: "Show measurement names on selected and unselected figures."
+  context: "Heading of the list of a figure's files beside its plot."
 notebook.legend_name:
-  text: "Measurement name"
-  context: "Editable figure legend name, preserving the original source reference."
+  text: "Display name"
+  context: "Field for the name a file goes by in the figure; the file itself is not renamed."
 notebook.curve_visible:
-  text: "Visible"
-  context: "Visibility of the selected curve; its legend remains available to restore it."
-notebook.more_curve_tools:
-  text: "More"
-  context: "Secondary individual curve tools: opacity and presentation-only intensity multiplier."
-notebook.collection_settings:
-  text: "Waterfall collection"
-  context: "Settings applied to the collection, not an individual curve."
-notebook.label_note:
-  text: "Labels describe the figure; editing units does not convert the data."
-  context: "Clarifies scientific ownership of editable labels and units."
-notebook.back:
-  text: "Back to Notebook"
-  context: "Leave the expanded plot editor, retaining its adjustments in the document."
+  text: "Show or hide"
+  context: "Legend row button that shows or hides one curve; the file stays in the figure."
 notebook.outline:
   text: "Outline"
   context: "Toggle the notebook navigation outline."
@@ -103,11 +71,11 @@ notebook.empty_write_detail:
   text: "Start with an observation or note."
   context: "Explains the empty notebook writing action."
 notebook.empty_insert_result:
-  text: "Open analyses"
-  context: "Notebook navigation to analysis."
+  text: "Add a Waterfall"
+  context: "Empty notebook action that starts a new Waterfall figure; it opens Image Browser with the strip above the tabs."
 notebook.empty_plot_detail:
-  text: "Choose a result from Batch."
-  context: "Notebook navigation to analysis."
+  text: "Select images in Image Browser, then set the recipe in Reduction."
+  context: "Explains the empty notebook Waterfall action: images are selected in Image Browser, the strip's Next goes to Reduction, and Add to Notebook places the figure."
 notebook.empty_add_image:
   text: "Add an image"
   context: "Action that uses the native editor image insertion workflow."
@@ -175,13 +143,10 @@ notebook.hover_map:
   context: "Idle coordinate readout below an intensity-map figure."
 notebook.move:
   text: "Drag to reorder"
-  context: "Handle for moving a document block without triggering plot gestures."
+  context: "Handle of a legend row: dragging it moves the file in the figure's sequence."
 notebook.loading:
   text: "Loading notebook editor…"
   context: "Offline Milkdown initialization."
-notebook.processing:
-  text: "Wait for processing to finish, or cancel it before exploring a saved plot."
-  context: "Keep one processing lifecycle and one active native plot."
 notebook.failed:
   text: "Notebook: {error}"
   context: "Visible editor, persistence or bridge error."
@@ -234,27 +199,15 @@ notebook.saving_state:
 notebook.save_failed_state:
   text: "Save failed"
   context: "Notebook save state after persistence fails."
-notebook.curve_controls:
-  text: "Curve appearance"
-  context: "Inspector section for the selected curve."
 notebook.figure_controls:
   text: "Figure settings"
   context: "Inspector section for waterfall-wide display settings."
-notebook.display_settings:
-  text: "Waterfall display"
-  context: "Controls affecting the full waterfall plot."
-notebook.appearance:
-  text: "Edit figure"
-  context: "Open contextual settings for the selected notebook figure."
 notebook.separation:
   text: "Separation"
   context: "Adjust vertical spacing between waterfall curves."
 notebook.palette:
   text: "Color palette"
   context: "Choose colors for the waterfall curves."
-notebook.curves:
-  text: "Measurements"
-  context: "List of source measurements represented by waterfall curves."
 notebook.line_style:
   text: "Line style"
   context: "Selected curve line style."
@@ -270,9 +223,6 @@ notebook.default_line_style:
 notebook.default_line_width:
   text: "Default thickness"
   context: "Figure-wide line thickness inherited by curves without individual overrides."
-notebook.measurements:
-  text: "Measurements"
-  context: "Figure settings list for showing or hiding each measurement, including hidden curves."
 notebook.opacity:
   text: "Opacity"
   context: "Individual curve opacity, from transparent (0) to opaque (1)."
@@ -281,7 +231,7 @@ notebook.color:
   context: "Selected curve color."
 notebook.use_palette:
   text: "Use palette"
-  context: "Clear the custom curve color and use its palette color."
+  context: "Selected-curve button: give up the curve's own color and take its color from the figure's palette."
 notebook.close_inspector:
   text: "Close figure settings"
   context: "Close the contextual figure inspector."
@@ -312,9 +262,6 @@ notebook.outline_hide:
 notebook.outline_empty:
   text: "Headings and figures appear here."
   context: "Empty document outline hint."
-notebook.display_note:
-  text: "Display gain and separation only · original intensities unchanged"
-  context: "Scientific interpretation note when figure presentation scales or offsets intensities."
 notebook.curve_count:
   text: "{count} curves"
   context: "Compact figure header summary."
@@ -338,9 +285,6 @@ notebook.mark:
 notebook.undo_mark:
   text: "Undo mark"
   context: "Remove the most recent figure annotation."
-notebook.figure_unlinked:
-  text: "This figure does not record how it was calculated. It is shown as saved; its curves cannot be selected one by one."
-  context: "Status bar note after selecting a curve figure from an older notebook whose saved record is incomplete."
 notebook.insert_waterfall:
   text: "Waterfall"
   context: "Notebook toolbar button that sets up a new Waterfall figure from the selected images."
@@ -349,12 +293,6 @@ notebook.field_applied:
   context: "Note beside an edited field giving the value the curves on display were calculated with."
   placeholders:
     value: "Applied value, or the localized words for full range or unknown."
-notebook.running_count:
-  text: "Running · {count}"
-  context: "Waterfall calculations in progress."
-  placeholders:
-    count: "Number running."
-
 notebook.edit_analysis:
   text: "Edit analysis"
   context: "Figure action that shows the figure's calibration, mask and recipe in the scientific tabs."
@@ -384,3 +322,98 @@ notebook.edit_next:
 notebook.edit_select_images:
   text: "Select images"
   context: "Strip above the tabs while a new Waterfall is set up and no image is selected in Image Browser yet."
+notebook.edit_changed:
+  text: "Changed: {parts}"
+  context: "Strip above the tabs while they work on one Notebook figure: which settings the tabs now show differently from the figure in the text."
+  placeholders:
+    parts: "Comma-separated names of the changed settings: Calibration, Mask, Recipe."
+notebook.edit_calibration:
+  text: "Calibration"
+  context: "Strip above the tabs while they work on one Notebook figure: the calibration differs from the figure's."
+notebook.edit_mask:
+  text: "Mask"
+  context: "Strip above the tabs while they work on one Notebook figure: the mask differs from the figure's."
+notebook.edit_recipe:
+  text: "Recipe"
+  context: "Strip above the tabs while they work on one Notebook figure: the reduction recipe differs from the figure's."
+notebook.edit_failed:
+  text: "{count} failed"
+  context: "Strip above the tabs while they work on one Notebook figure: shown after the image count when some images of the figure in the text gave no curve."
+  placeholders:
+    count: "Number of images that failed."
+notebook.curve_outcome:
+  text: "{count} curves · {failed} failed"
+  context: "Compact figure header summary when some images of the figure could not be calculated."
+  placeholders:
+    count: "Number of processed measurement curves."
+    failed: "Number of images whose curve could not be calculated."
+notebook.legend_show:
+  text: "Show legend"
+  context: "Tooltip of the button that opens a figure's legend beside its plot."
+notebook.legend_hide:
+  text: "Hide legend"
+  context: "Tooltip of the button that folds a figure's legend to a narrow rail."
+notebook.legend_resize:
+  text: "Resize legend (arrow keys or drag)"
+  context: "Handle between a figure's legend and its plot."
+notebook.add_analysis_changed:
+  text: "The figure was recalculated meanwhile; its files were not changed."
+  context: "Shown in a figure's legend when Update figure changed its calibration, mask or recipe while files were being added."
+notebook.adding:
+  text: "Adding {done} / {total}"
+  context: "Progress in a figure's legend while files are calculated for it."
+  placeholders:
+    done: "Number of files calculated so far."
+    total: "Number of files being added."
+notebook.remove_file:
+  text: "Remove from figure"
+  context: "Take the selected file out of the figure; the file on disk is not touched."
+notebook.dismiss:
+  text: "Dismiss"
+  context: "Close the message shown in a figure's legend."
+notebook.edit_files_changed:
+  text: "The figure's files changed during the calculation. Update again."
+  context: "Strip above the tabs: Update figure finished for a list of files the legend has since changed."
+notebook.add_sources:
+  text: "Add sources"
+  context: "Button under a figure's legend: go to Image Browser to select more detector images for this figure."
+notebook.no_sources:
+  text: "No sources"
+  context: "Shown in the plot area of a figure all of whose source files were taken out; Add sources in its legend gives it some."
+notebook.rename_hint:
+  text: "Rename"
+  context: "Tooltip of the pencil beside a legend row's name: a click there gives the curve a display name; the file is not renamed."
+notebook.curve_appearance:
+  text: "Appearance"
+  context: "Tooltip of a legend row's colored symbol: opens that curve's color and line controls in the panel beside the plot."
+notebook.all_curves:
+  text: "All curves"
+  context: "Figure settings section: line style and width set here are given to every curve of the figure."
+notebook.selected_curve:
+  text: "Selected curve"
+  context: "Figure settings section: color, line, opacity and scaling of the curve selected in the legend."
+notebook.edit_add_to_figure:
+  text: "Add to figure"
+  context: "Strip above the tabs while a figure's images are checked in Image Browser, and only more images are checked: add them."
+notebook.edit_update_sources:
+  text: "Update sources"
+  context: "Strip above the tabs while a figure's images are checked in Image Browser, and some of its own files are unchecked: take those out of the figure and add the newly checked ones."
+notebook.edit_one_to_remove:
+  text: "1 image to remove"
+  context: "Strip above the tabs while a figure's images are checked in Image Browser: one of the figure's files is unchecked and would be taken out of the figure. The file stays on disk."
+notebook.edit_to_remove:
+  text: "{count} images to remove"
+  context: "Strip above the tabs while a figure's images are checked in Image Browser: how many of the figure's files are unchecked and would be taken out of the figure. The files stay on disk."
+  placeholders:
+    count: "Number of the figure's files that are unchecked."
+notebook.edit_select_to_add:
+  text: "Select images to add"
+  context: "Strip above the tabs while a figure's images are checked in Image Browser and nothing is changed yet: no further image is checked and none of the figure's files is unchecked."
+notebook.edit_one_to_add:
+  text: "1 image to add"
+  context: "Strip above the tabs while images for a figure are selected in Image Browser: one selected image would be added."
+notebook.edit_to_add:
+  text: "{count} images to add"
+  context: "Strip above the tabs while images for a figure are selected in Image Browser: how many selected images would be added."
+  placeholders:
+    count: "Number of selected images the figure does not have yet."

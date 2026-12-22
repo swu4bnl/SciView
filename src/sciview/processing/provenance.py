@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from hashlib import sha256
 from importlib.metadata import PackageNotFoundError, version
 from inspect import signature
+import json
 import logging
 from typing import Any
 
@@ -87,6 +88,14 @@ def software_versions() -> dict[str, str]:
     except PackageNotFoundError:
         logger.info("SciAnalysis distribution version is not available for this checkout.")
     return versions
+
+
+def recorded_analysis(provenance: dict[str, Any]) -> str:
+    """What a figure was calculated with - calibration, detector, mask and recipe - as one comparable value."""
+    return json.dumps([
+        provenance.get("backend"), provenance.get("calibration"), provenance.get("shape"),
+        provenance.get("parameters"), (provenance.get("mask") or {}).get("sha256"),
+    ], sort_keys=True, default=str)
 
 
 def processing_provenance(

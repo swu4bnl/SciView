@@ -9,6 +9,7 @@ import { inlineImageView } from '@milkdown/kit/component/image-inline';
 import { listenerCtx } from '@milkdown/kit/plugin/listener';
 import { $view, getMarkdown, replaceAll } from '@milkdown/kit/utils';
 import { NodeSelection, Selection, TextSelection } from '@milkdown/kit/prose/state';
+import { closeHistory, redo, undo } from '@milkdown/kit/prose/history';
 import { Fragment } from '@milkdown/kit/prose/model';
 import '@milkdown/crepe/theme/common/style.css';
 import '@milkdown/crepe/theme/classic.css';
@@ -16,16 +17,25 @@ import 'katex/dist/katex.min.css';
 import './editor.css';
 
 let editor, bridge, strings, colormaps = [], scales = [], suppress = false;
+// Every version of every figure the document has had, by id, and the curve arrays they share, by name.
 let objects = {};
-// `cards` finds the card the inspector and selection work with. A pasted copy of a figure is a
+let samples = {};
+// `cards` finds the card of the figure version the text shows. A pasted copy of a figure is a
 // second card for the same object, so everything that redraws goes through `liveCards`.
 const cards = new Map();
 const liveCards = new Set();
+// What is kept for a figure whatever version of it is shown, by the figure's id: the size it had before
+// it was expanded, the width its legend was dragged to, and the files being added to it.
 const expandedFigures = new Map();
+const drawerWidths = new Map();
+const additions = new Map();
 let outlineSignature = null;
+// The figure whose settings are open.
 let settingsFigureId = null;
-// Which of a figure's Data and Processing panels are open; kept while the document stays open.
-// Both panels fit beside the plot from this width of the text column; below it one opens at a time.
+let syncTimer = 0;
+// How many of the application's own changes to the text this page has applied; sent with each report of
+// the text, so one that was on its way while the application made a change is not taken for the text.
+let applied = 0;
 const settingsPanel = document.getElementById('figure-settings');
 const settingsBody = document.getElementById('figure-settings-body');
 const emptyState = document.getElementById('empty-state');
@@ -38,8 +48,55 @@ const objectId = node => /^sciview:([0-9a-f]{32})$/.exec(
   node.attrs.title || node.attrs.caption || '',
 )?.[1];
 
+const familyCard = family => [...liveCards].find(card => card.family === family);
+
+function receive(values) {
+  Object.assign(samples, values.samples);
+  for (const [id, object] of Object.entries(values.objects || {})) {
+    for (const curve of object.curves || []) {
+      curve.x = samples[curve.x] || [];
+      curve.y = samples[curve.y] || [];
+    }
+    objects[id] = object;
+  }
+}
+
+// How a figure is looked at - its range, its size, its legend open or not - is the same for every
+// version of it, so Undo of something else leaves the view where it is.
+function lookAt(family, view) {
+  for (const object of Object.values(objects)) {
+    if (object.figure_id !== family) continue;
+    if ('view_range' in view) object.state.view_range = view.view_range;
+    if ('show_legend' in view) object.figure.show_legend = view.show_legend;
+    if ('width' in view) Object.assign(object, { width: view.width, height: view.height });
+  }
+  for (const card of liveCards) if (card.family === family) card.refresh();
+}
+
+// The figure as the card draws it: with the slider or color that is being tried.
+function shownObject(card) {
+  const object = objects[card.id];
+  const preview = card.preview;
+  if (!object || !preview) return object;
+  return {
+    ...object,
+    state: { ...object.state, ...preview.state },
+    curves: preview.curve
+      ? object.curves.map(curve => (curve.index === preview.index ? { ...curve, ...preview.curve } : curve))
+      : object.curves,
+  };
+}
+
+// Tell the application what the text says now, without waiting for typing to pause.
+function syncDocument() {
+  clearTimeout(syncTimer);
+  if (suppress) return;
+  bridge.changed(flush(), applied);
+  updateOutline();
+}
+
 function closeFigureSettings() {
-  const previous = cards.get(settingsFigureId);
+  const previous = familyCard(settingsFigureId);
   settingsFigureId = null;
   settingsPanel.hidden = true;
   settingsBody.replaceChildren();
@@ -83,8 +140,12 @@ const iconPaths = {
   update: ['M20 12a8 8 0 1 1-2.3-5.6', 'M20 4v4h-4'],
   close: ['M6 6l12 12', 'M18 6L6 18'],
   alert: ['M12 4l9.5 16h-19z', 'M12 10v4.5', 'M12 17.4v.1'],
-  up: ['M12 19V5', 'M6 11l6-6 6 6'],
-  down: ['M12 5v14', 'M6 13l6 6 6-6'],
+  legend: ['M4 6h3', 'M10.5 6H20', 'M4 12h3', 'M10.5 12H20', 'M4 18h3', 'M10.5 18H20'],
+  eye: ['M2.5 12S6 5.8 12 5.8 21.5 12 21.5 12 18 18.2 12 18.2 2.5 12 2.5 12z', 'M12 9.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 1 0 0-5.6z'],
+  eye_off: ['M4 4l16 16', 'M9.9 6.1A9 9 0 0 1 12 5.8c6 0 9.5 6.2 9.5 6.2a16 16 0 0 1-2.9 3.6', 'M6.6 7.7A15.6 15.6 0 0 0 2.5 12S6 18.2 12 18.2a9 9 0 0 0 4.2-1'],
+  plus: ['M12 5v14', 'M5 12h14'],
+  trash: ['M4 7h16', 'M9 7V4h6v3', 'M6.5 7l1 13h9l1-13', 'M10 11v6', 'M14 11v6'],
+  grip: ['M9 6v.01', 'M15 6v.01', 'M9 12v.01', 'M15 12v.01', 'M9 18v.01', 'M15 18v.01'],
 };
 
 function iconElement(name) {
@@ -459,7 +520,7 @@ function renderImage(card) {
 }
 
 function renderPlot(card) {
-  const object = objects[card.id];
+  const object = shownObject(card);
   if (!object) return;
   if (object.kind === 'image') {
     renderImage(card);
@@ -479,6 +540,12 @@ function renderPlot(card) {
   const ranges = plotRanges(object, visible);
   if (!ranges) {
     card.readout.textContent = '';
+    // A figure all of whose sources were taken out; its legend adds some.
+    if (!object.curves.length) {
+      svg.append(svgElement('text', {
+        x: width / 2, y: height / 2, fill: 'var(--muted)', 'font-size': 13, 'text-anchor': 'middle',
+      }, strings.no_sources));
+    }
     return;
   }
   const chart = { width, height, left: 64, right: 18, top: 16, bottom: 42 };
@@ -513,7 +580,7 @@ function renderPlot(card) {
       d, fill: 'none', stroke: 'transparent', 'stroke-width': 14,
       'pointer-events': 'stroke', 'data-curve-index': curve.index,
       tabindex: 0, role: 'button',
-      'aria-label': curve.source.split(/[\\/]/).at(-1),
+      'aria-label': curve.name,
     });
     group.append(hit);
     svg.append(group);
@@ -574,25 +641,30 @@ function spacingText(object, value) {
 }
 
 function plotNodeView(node, view, getPos) {
-  const id = objectId(node);
+  // A change to a curve figure puts a later version of it in the text, and Undo an earlier one. The card
+  // stays through all of them; `id` is the version it shows now.
+  let id = objectId(node);
   const kind = objects[id]?.kind || 'curves';
   const dom = document.createElement('div');
   dom.className = 'plot-card';
+  dom.classList.toggle('has-legend', kind !== 'image');
   dom.contentEditable = 'false';
   dom.dataset.objectId = id;
   dom.tabIndex = 0;
   dom.setAttribute('role', 'group');
-  dom.setAttribute('aria-label', objects[id]?.title || id);
   const editHint = document.createElement('div');
   editHint.className = 'figure-edit-hint';
   editHint.hidden = true;
   editHint.setAttribute('aria-hidden', 'true');
   dom.append(editHint);
-  function showEditHint(element) {
+  // The dashed outline of text that can be edited. It carries the pencil, unless a pencil of its own
+  // stands beside the text (`plain`).
+  function showEditHint(element, plain = false) {
     if (!element || element === document.activeElement || element.closest('.axis-label-editor')) {
       editHint.hidden = true;
       return;
     }
+    editHint.classList.toggle('plain', plain);
     const bounds = element.getBoundingClientRect();
     const cardBounds = dom.getBoundingClientRect();
     editHint.style.left = `${bounds.left - cardBounds.left - 3}px`;
@@ -609,14 +681,13 @@ function plotNodeView(node, view, getPos) {
   dom.addEventListener('focusin', () => { editHint.hidden = true; });
   dom.addEventListener('mousedown', event => {
     if (event.target.closest(
-      'input, select, button, summary, .figure-settings, .figure-context-tools, .figure-editable, .legend-entry,'
-      + ' .plot-resize',
+      'input, select, button, summary, .figure-settings, .figure-editable, .plot-legend, .plot-resize',
     )) return;
     if (event.target.closest('.plot-surface')) return;
     selectFigure();
-    hideElementTools();
   });
   dom.addEventListener('keydown', event => {
+    const key = event.key.toLowerCase();
     if (event.key === 'Enter' && event.target === dom) {
       event.preventDefault();
       selectFigure();
@@ -624,10 +695,11 @@ function plotNodeView(node, view, getPos) {
       event.preventDefault();
       setNavigationMode('pan');
       continueWriting();
-    } else if (kind !== 'image' && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z'
-      && !event.target.closest('input, select')) {
+    } else if ((event.ctrlKey || event.metaKey) && !event.altKey && (key === 'z' || key === 'y')
+      && !event.target.closest('input[type="text"], input[type="number"]')) {
+      // The card keeps its keys from the editor. What was done to the figure is a step of the document.
       event.preventDefault();
-      bridge.setPlotControl(id, 'undo_mark', '');
+      (key === 'y' || event.shiftKey ? redo : undo)(view.state, view.dispatch);
     }
   });
   function selectFigure(focus = true) {
@@ -649,6 +721,19 @@ function plotNodeView(node, view, getPos) {
     view.dispatch(transaction.scrollIntoView());
     view.focus();
   }
+  // The curve the legend's controls are for; null is none. Shown at once, and kept with the version.
+  function selectCurve(index) {
+    const object = objects[id];
+    if (kind === 'image' || (object.state.selected_index ?? null) === index) return;
+    object.state.selected_index = index;
+    card.refresh();
+    bridge.curveSelected(id, index ?? -1);
+  }
+  // A slider or color being tried: the plot shows it now, and it becomes a version when it is let go.
+  function previewCurve(index, look) {
+    card.preview = { index, curve: { ...(card.preview?.index === index ? card.preview.curve : {}), ...look } };
+    renderPlot(card);
+  }
 
   const header = document.createElement('div');
   header.className = 'plot-header';
@@ -661,9 +746,6 @@ function plotNodeView(node, view, getPos) {
   title.setAttribute('role', 'textbox');
   makeEditable(title, strings.edit_title_hint);
   title.addEventListener('mousedown', () => selectFigure(false));
-  title.addEventListener('focus', () => {
-    hideElementTools('title');
-  });
   title.addEventListener('change', () => bridge.setFigureText(id, 'title', title.value));
   title.addEventListener('keydown', event => {
     event.stopPropagation();
@@ -703,28 +785,26 @@ function plotNodeView(node, view, getPos) {
     return button;
   }
   const expand = tool('expand', strings.expand, () => {
+    const family = card.family;
     if (card.expanded) {
-      const previous = expandedFigures.get(id);
-      expandedFigures.delete(id);
+      const previous = expandedFigures.get(family);
+      expandedFigures.delete(family);
       bridge.resizePlot(id, previous.width, previous.height);
     } else {
       const object = objects[id];
-      expandedFigures.set(id, { width: object.width, height: object.height });
+      expandedFigures.set(family, { width: object.width, height: object.height });
       bridge.resizePlot(id, 100, Math.max(object.height, Math.min(760, Math.round(
         document.getElementById('editor').clientHeight * .65,
       ))));
     }
-    dom.classList.toggle('expanded', card.expanded);
     document.querySelector('.milkdown').classList.toggle(
-      'has-expanded-figure', [...cards.values()].some(item => item.expanded),
+      'has-expanded-figure', [...liveCards].some(item => item.expanded),
     );
-    setIcon(expand, card.expanded ? 'collapse' : 'expand', card.expanded ? strings.collapse : strings.expand);
-    expand.setAttribute('aria-expanded', String(card.expanded));
-    cards.get(id)?.refresh();
+    card.refresh();
   });
   expand.setAttribute('aria-expanded', 'false');
   const settings = tool('settings', strings.figure_controls, () => {
-    if (settingsFigureId === id) closeFigureSettings();
+    if (settingsFigureId === card.family) closeFigureSettings();
     else card.openSettings(true);
   });
   if (kind !== 'image') {
@@ -745,16 +825,9 @@ function plotNodeView(node, view, getPos) {
   readout.textContent = idleReadout;
   const surface = document.createElement('div');
   surface.className = 'plot-surface';
-  const svg = svgElement('svg', {
-    role: 'img',
-    'aria-label': objects[id]?.title || id,
-  });
+  const svg = svgElement('svg', { role: 'img' });
   surface.append(svg);
 
-  const contextTools = document.createElement('div');
-  contextTools.className = 'figure-context-tools';
-  contextTools.hidden = true;
-  contextTools.setAttribute('role', 'toolbar');
   const figureSection = document.createElement('div');
   figureSection.className = 'figure-settings-controls';
   function settingsSection(name, label) {
@@ -780,79 +853,121 @@ function plotNodeView(node, view, getPos) {
     select.setAttribute('aria-label', label);
     return select;
   }
+  function numberControl(label, limits) {
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.step = 'any';
+    Object.assign(input, limits);
+    input.setAttribute('aria-label', label);
+    return input;
+  }
+  function rangeControl(label, limits) {
+    const input = document.createElement('input');
+    input.type = 'range';
+    Object.assign(input, limits);
+    input.setAttribute('aria-label', label);
+    return input;
+  }
   const lineStyleOptions = [
     ['solid', strings.solid], ['dash', strings.dash],
     ['dot', strings.dot], ['dash_dot', strings.dash_dot],
   ];
+  // The panel beside the plot: what is set for the whole figure, then the selected curve's own appearance.
+  // A choice made for all curves is every curve's; one made for the selected curve is that curve's alone.
   function buildCurveSettings() {
-    const globalSection = settingsSection('figure', strings.figure_section);
-    const curvesSection = settingsSection('curves', strings.curves_section);
     const collectionSection = settingsSection('waterfall', strings.waterfall_section);
-    const showLegend = document.createElement('input');
-    showLegend.type = 'checkbox';
-    showLegend.setAttribute('aria-label', strings.legend);
-    addFigureTool(globalSection, strings.legend, showLegend).classList.add('figure-tool-toggle');
-    showLegend.addEventListener('change', () => bridge.setPlotControl(id, 'show_legend', String(showLegend.checked)));
-    const spacing = document.createElement('input');
-    spacing.type = 'range';
-    spacing.min = '0';
-    spacing.max = '300';
-    spacing.step = '1';
-    spacing.setAttribute('aria-label', strings.separation);
-    const spacingValue = document.createElement('input');
-    spacingValue.type = 'number';
-    spacingValue.min = '0';
-    spacingValue.step = 'any';
-    spacingValue.setAttribute('aria-label', strings.separation);
+    const defaultSection = settingsSection('curves', strings.all_curves);
+    const spacing = rangeControl(strings.separation, { min: '0', max: '300', step: '1' });
+    const spacingValue = numberControl(strings.separation, { min: '0' });
     addFigureTool(collectionSection, strings.separation, spacing, spacingValue).classList.add('figure-tool-range');
     spacingValue.addEventListener('change', () => {
       if (spacingValue.reportValidity()) bridge.setPlotControl(id, 'spacing', spacingValue.value);
     });
     spacing.addEventListener('input', () => {
-      const object = objects[id];
-      const percent = Number(spacing.value);
-      const value = object.spacing_reference * percent / 100;
+      const value = Number((objects[id].spacing_reference * Number(spacing.value) / 100).toPrecision(4));
       spacingValue.value = String(value);
-      bridge.setPlotControl(id, 'spacing', String(value));
+      card.preview = { state: { spacing: value } };
+      renderPlot(card);
     });
+    spacing.addEventListener('change', () => bridge.setPlotControl(id, 'spacing', spacingValue.value));
     const palette = selectControl(['viridis', 'plasma', 'cividis', 'turbo'].map(value => [value, value]), strings.palette);
     addFigureTool(collectionSection, strings.palette, palette);
     palette.addEventListener('change', () => bridge.setPlotControl(id, 'palette', palette.value));
-    const defaultAppearance = document.createElement('details');
-    defaultAppearance.className = 'default-curve-appearance';
-    const defaultSummary = document.createElement('summary');
-    defaultSummary.textContent = strings.default_appearance;
-    defaultAppearance.append(defaultSummary);
-    const defaultLineStyle = selectControl(lineStyleOptions, strings.default_line_style);
     const defaultLineRow = document.createElement('div');
     defaultLineRow.className = 'default-line-row';
-    defaultAppearance.append(defaultLineRow);
+    defaultSection.append(defaultLineRow);
+    const defaultLineStyle = selectControl(lineStyleOptions, strings.default_line_style);
     addFigureTool(defaultLineRow, strings.style, defaultLineStyle);
     defaultLineStyle.addEventListener('change', () => bridge.setPlotControl(id, 'default_line_style', defaultLineStyle.value));
-    const defaultLineWidth = document.createElement('input');
-    defaultLineWidth.type = 'number';
-    defaultLineWidth.min = '1';
-    defaultLineWidth.max = '8';
-    defaultLineWidth.step = 'any';
-    defaultLineWidth.setAttribute('aria-label', strings.default_line_width);
+    const defaultLineWidth = numberControl(strings.default_line_width, { min: '1', max: '8' });
     addFigureTool(defaultLineRow, strings.width, defaultLineWidth);
-    defaultLineWidth.addEventListener('input', () => {
-      if (defaultLineWidth.validity.valid && defaultLineWidth.value !== '') {
+    defaultLineWidth.addEventListener('change', () => {
+      if (defaultLineWidth.reportValidity() && defaultLineWidth.value !== '') {
         bridge.setPlotControl(id, 'default_line_width', defaultLineWidth.value);
       }
     });
-    const measurements = document.createElement('section');
-    measurements.className = 'figure-measurements';
-    measurements.setAttribute('aria-label', strings.measurements);
-    const measurementHeading = document.createElement('div');
-    measurementHeading.className = 'visible-curve-count';
-    const measurementList = document.createElement('div');
-    measurementList.className = 'figure-measurement-list';
-    measurements.append(measurementHeading, measurementList);
-    curvesSection.append(measurements, defaultAppearance);
+
+    const selectedSection = settingsSection('selected', strings.selected_curve);
+    const selectedName = htmlElement('div', 'selected-curve-name');
+    selectedSection.append(selectedName);
+    const selected = () => objects[id].state.selected_index;
+    const color = document.createElement('input');
+    color.type = 'color';
+    color.dataset.curveControl = 'color';
+    color.setAttribute('aria-label', strings.color);
+    color.addEventListener('input', () => previewCurve(selected(), { color: color.value }));
+    color.addEventListener('change', () => bridge.setCurveStyle(id, selected(), 'color', color.value));
+    const usePalette = document.createElement('button');
+    usePalette.type = 'button';
+    usePalette.className = 'use-palette';
+    usePalette.dataset.curveControl = 'use-palette';
+    usePalette.textContent = strings.use_palette;
+    usePalette.addEventListener('click', event => {
+      event.preventDefault();
+      bridge.setCurveStyle(id, selected(), 'color', 'palette');
+    });
+    addFigureTool(selectedSection, strings.color, color, usePalette);
+    const lineRow = document.createElement('div');
+    lineRow.className = 'default-line-row';
+    selectedSection.append(lineRow);
+    const lineStyle = selectControl(lineStyleOptions, strings.line_style);
+    lineStyle.dataset.curveControl = 'line_style';
+    lineStyle.addEventListener('change', () => bridge.setCurveStyle(id, selected(), 'line_style', lineStyle.value));
+    addFigureTool(lineRow, strings.style, lineStyle);
+    // A value is shown in the plot while it is typed or dragged, and is one change when it is entered or let go.
+    const numbers = {};
+    const ranges = {};
+    function numberOf(control, hint, limits) {
+      const number = numbers[control] = numberControl(hint, limits);
+      number.dataset.curveControl = control;
+      number.title = hint;
+      number.addEventListener('input', () => {
+        if (number.validity.valid && number.value !== '') previewCurve(selected(), { [control]: Number(number.value) });
+      });
+      number.addEventListener('change', () => {
+        if (number.reportValidity() && number.value !== '') bridge.setCurveStyle(id, selected(), control, number.value);
+      });
+      return number;
+    }
+    addFigureTool(lineRow, strings.width, numberOf('line_width', strings.line_width, { min: '1', max: '8' }));
+    for (const [control, label, limits, hint] of [
+      ['opacity', strings.opacity, { min: '0', max: '1', step: '0.05' }, strings.opacity],
+      ['gain', strings.display_gain, { min: '0', max: '3', step: '0.05' }, strings.scaling_hint],
+    ]) {
+      const range = ranges[control] = rangeControl(hint, limits);
+      const number = numberOf(control, hint, { min: limits.min, ...(control === 'gain' ? {} : { max: limits.max }) });
+      range.dataset.curveControl = control;
+      range.title = hint;
+      range.addEventListener('input', () => {
+        number.value = range.value;
+        previewCurve(selected(), { [control]: Number(range.value) });
+      });
+      range.addEventListener('change', () => bridge.setCurveStyle(id, selected(), control, range.value));
+      addFigureTool(selectedSection, label, range, number).classList.add('figure-tool-range');
+    }
     return {
-      focusTarget: showLegend, showLegend, spacing, spacingValue, palette,
-      defaultLineStyle, defaultLineWidth, measurementHeading, measurementList,
+      focusTarget: spacing, spacing, spacingValue, palette, defaultLineStyle, defaultLineWidth,
+      selectedSection, selectedName, color, usePalette, lineStyle, numbers, ranges,
     };
   }
   function buildImageSettings() {
@@ -868,10 +983,7 @@ function plotNodeView(node, view, getPos) {
     autoLimits.setAttribute('aria-label', strings.auto_intensity);
     addFigureTool(imageSection, strings.auto_intensity, autoLimits).classList.add('figure-tool-toggle');
     const limitInputs = ['intensity_min', 'intensity_max'].map(name => {
-      const input = document.createElement('input');
-      input.type = 'number';
-      input.step = 'any';
-      input.setAttribute('aria-label', strings[name]);
+      const input = numberControl(strings[name], {});
       addFigureTool(imageSection, strings[name], input);
       return input;
     });
@@ -890,127 +1002,347 @@ function plotNodeView(node, view, getPos) {
   const curveSettings = kind === 'image' ? null : buildCurveSettings();
   const imageSettings = kind === 'image' ? buildImageSettings() : null;
 
-  const styleSection = toolGroup(contextTools, strings.curve_controls);
-  styleSection.hidden = true;
-  const selectedSource = document.createElement('div');
-  selectedSource.className = 'selected-source';
-  styleSection.append(selectedSource);
-  const lineControls = document.createElement('div');
-  lineControls.className = 'curve-line-row';
-  lineControls.setAttribute('role', 'group');
-  lineControls.setAttribute('aria-label', strings.line);
-  const lineHeading = document.createElement('span');
-  lineHeading.className = 'curve-line-heading';
-  lineHeading.textContent = strings.line;
-  lineControls.append(lineHeading);
-  styleSection.append(lineControls);
-  const color = document.createElement('input');
-  color.type = 'color';
-  color.setAttribute('aria-label', strings.color);
-  addFigureTool(lineControls, strings.color, color);
-  color.addEventListener('input', () => bridge.setPlotControl(id, 'curve_color', color.value));
-
-  const lineStyle = selectControl(lineStyleOptions, strings.line_style);
-  addFigureTool(lineControls, strings.style, lineStyle);
-  lineStyle.addEventListener('change', () => bridge.setPlotControl(id, 'line_style', lineStyle.value));
-  const lineWidth = document.createElement('input');
-  lineWidth.type = 'range';
-  lineWidth.min = '1';
-  lineWidth.max = '8';
-  lineWidth.step = '0.5';
-  lineWidth.setAttribute('aria-label', strings.line_width);
-  const lineWidthValue = document.createElement('input');
-  lineWidthValue.type = 'number';
-  lineWidthValue.min = '1';
-  lineWidthValue.max = '8';
-  lineWidthValue.step = 'any';
-  lineWidthValue.setAttribute('aria-label', strings.line_width);
-  addFigureTool(lineControls, strings.width, lineWidth, lineWidthValue);
-  lineWidth.addEventListener('input', () => {
-    lineWidthValue.value = lineWidth.value;
-    bridge.setPlotControl(id, 'line_width', lineWidth.value);
-  });
-  lineWidthValue.addEventListener('input', () => {
-    if (lineWidthValue.validity.valid && lineWidthValue.value !== '') bridge.setPlotControl(id, 'line_width', lineWidthValue.value);
-  });
-  const gain = document.createElement('input');
-  gain.type = 'range';
-  gain.min = '0';
-  gain.max = '3';
-  gain.step = '0.05';
-  gain.setAttribute('aria-label', strings.display_gain);
-  const gainValue = document.createElement('input');
-  gainValue.type = 'number';
-  gainValue.min = '0';
-  gainValue.step = 'any';
-  gainValue.setAttribute('aria-label', strings.display_gain);
-  const scalingRow = addFigureTool(styleSection, strings.display_gain, gain, gainValue);
-  scalingRow.classList.add('curve-scaling-row');
-  gain.title = strings.scaling_hint;
-  gainValue.title = strings.scaling_hint;
-  gain.addEventListener('input', () => {
-    gainValue.value = gain.value;
-    bridge.setPlotControl(id, 'gain', gain.value);
-  });
-  gainValue.addEventListener('input', () => {
-    if (gainValue.validity.valid && gainValue.value !== '') bridge.setPlotControl(id, 'gain', gainValue.value);
-  });
-  const opacity = document.createElement('input');
-  opacity.type = 'range';
-  opacity.min = '0';
-  opacity.max = '1';
-  opacity.step = '.05';
-  opacity.setAttribute('aria-label', strings.opacity);
-  const opacityValue = document.createElement('input');
-  opacityValue.type = 'number';
-  opacityValue.min = '0';
-  opacityValue.max = '1';
-  opacityValue.step = 'any';
-  opacityValue.setAttribute('aria-label', strings.opacity);
-  addFigureTool(lineControls, strings.opacity, opacity, opacityValue);
-  opacity.addEventListener('input', () => {
-    opacityValue.value = opacity.value;
-    bridge.setPlotControl(id, 'opacity', opacity.value);
-  });
-  opacityValue.addEventListener('input', () => {
-    if (opacityValue.validity.valid && opacityValue.value !== '') bridge.setPlotControl(id, 'opacity', opacityValue.value);
-  });
-  contextTools.addEventListener('keydown', event => {
-    event.stopPropagation();
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      hideElementTools();
-      dom.focus();
+  // The legend: the figure's sources in their order, beside the plot. A source is shown or hidden, named,
+  // moved and taken out here; how its curve looks is set in the panel on the other side of the plot.
+  function buildLegend() {
+    const drawer = htmlElement('aside', 'plot-legend');
+    drawer.setAttribute('aria-label', strings.legend);
+    const inner = htmlElement('div', 'legend-inner');
+    function button(name, icon, label, action) {
+      const control = document.createElement('button');
+      control.type = 'button';
+      control.dataset.legendAction = name;
+      if (icon) setIcon(control, icon, label);
+      else control.textContent = label;
+      // The press leaves the keyboard where it is, on the row the action is for.
+      control.addEventListener('mousedown', event => event.preventDefault());
+      control.addEventListener('click', event => {
+        event.stopPropagation();
+        selectFigure(false);
+        action();
+      });
+      return control;
     }
-  });
-  function hideElementTools(element = null) {
-    card.element = element;
-    contextTools.hidden = true;
+    const rowIndex = entry => Number(entry.dataset.curveIndex);
+    const curveAt = index => objects[id].curves.find(curve => curve.index === index);
+
+    const toggle = button('toggle', 'legend', strings.legend_hide, () => {
+      const open = !objects[id].figure.show_legend;
+      lookAt(card.family, { show_legend: open });
+      bridge.setPlotControl(id, 'show_legend', String(open));
+    });
+    const bar = htmlElement('div', 'legend-bar');
+    bar.append(toggle, htmlElement('span', 'legend-heading', strings.legend));
+
+    const status = htmlElement('div', 'legend-status');
+    status.setAttribute('role', 'status');
+    const statusText = htmlElement('span');
+    const statusAction = button('status', '', '', () => {
+      if (additions.get(card.family)?.running) {
+        bridge.cancelAdd(id);
+      } else {
+        additions.delete(card.family);
+        card.refresh();
+      }
+    });
+    status.append(statusText, statusAction);
+
+    const list = htmlElement('div', 'legend-list');
+    list.setAttribute('role', 'listbox');
+    list.setAttribute('aria-label', strings.legend);
+
+    // More sources are selected where the images are: in Image Browser.
+    const add = button('add-sources', '', strings.add_sources, () => bridge.addSources(id));
+    add.classList.add('legend-add');
+    add.prepend(iconElement('plus'));
+
+    function toggleVisible(index) {
+      if (curveAt(index).x.length) bridge.setPlotControl(id, 'visibility', String(index));
+    }
+    function move(index, position) {
+      if (position < 0 || position >= objects[id].curves.length || position === index) return;
+      // The moved file is the selected one, so the selection and the keyboard go with it.
+      selectCurve(index);
+      bridge.moveCurve(id, index, position);
+    }
+    function remove(index) {
+      bridge.removeCurve(id, index);
+    }
+    function rename(entry) {
+      const index = rowIndex(entry);
+      const curve = curveAt(index);
+      const version = id;
+      const { name } = entry.parts;
+      if (!name.isConnected) return;
+      editHint.hidden = true;
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.maxLength = 256;
+      input.className = 'legend-rename';
+      input.setAttribute('aria-label', strings.legend_name);
+      input.dataset.figureField = `legend:${index}`;
+      input.value = curve.name;
+      let open = true;
+      const finish = keep => {
+        if (!open) return;
+        open = false;
+        input.replaceWith(name);
+        // A display name only: the file keeps its own. Without one the row goes by the file's name again.
+        if (keep && input.value.trim() !== curve.name) bridge.setFigureText(version, `legend:${index}`, input.value);
+      };
+      input.addEventListener('keydown', event => {
+        event.stopPropagation();
+        if (event.key !== 'Enter' && event.key !== 'Escape') return;
+        event.preventDefault();
+        finish(event.key === 'Enter');
+        entry.focus();
+      });
+      input.addEventListener('blur', () => finish(true));
+      for (const type of ['click', 'dblclick']) input.addEventListener(type, event => event.stopPropagation());
+      name.replaceWith(input);
+      input.focus();
+      input.select();
+    }
+    function drag(entry, event) {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const from = rowIndex(entry);
+      const version = id;
+      let slot = null;
+      entry.classList.add('dragging');
+      const mark = () => [...list.children].forEach((row, position, rows) => {
+        row.classList.toggle('drop-before', position === slot);
+        row.classList.toggle('drop-after', slot === rows.length && position === rows.length - 1);
+      });
+      const follow = next => {
+        const bounds = list.getBoundingClientRect();
+        if (next.clientY < bounds.top + 18) list.scrollTop -= 14;
+        else if (next.clientY > bounds.bottom - 18) list.scrollTop += 14;
+        const rows = [...list.children];
+        slot = rows.findIndex(row => {
+          const place = row.getBoundingClientRect();
+          return next.clientY < place.top + place.height / 2;
+        });
+        if (slot < 0) slot = rows.length;
+        mark();
+      };
+      const finish = next => {
+        window.removeEventListener('pointermove', follow);
+        window.removeEventListener('pointerup', finish);
+        window.removeEventListener('pointercancel', finish);
+        entry.classList.remove('dragging');
+        // The row is dropped where the pointer is let go.
+        if (next.type === 'pointerup') follow(next);
+        const target = slot;
+        slot = null;
+        mark();
+        // A figure that changed under the drag has other rows: the drop is of a list that is gone.
+        if (next.type === 'pointerup' && target !== null && version === id) {
+          move(from, target > from ? target - 1 : target);
+        }
+      };
+      window.addEventListener('pointermove', follow);
+      window.addEventListener('pointerup', finish);
+      window.addEventListener('pointercancel', finish);
+    }
+    function makeRow() {
+      const entry = htmlElement('div', 'legend-entry');
+      entry.setAttribute('role', 'option');
+      const grip = htmlElement('span', 'legend-grip');
+      grip.title = strings.move;
+      grip.append(iconElement('grip'));
+      grip.addEventListener('pointerdown', event => drag(entry, event));
+      const eye = button('visibility', 'eye', strings.curve_visible, () => toggleVisible(rowIndex(entry)));
+      eye.tabIndex = -1;
+      // The colored symbol stands for how the curve looks: it opens that curve's controls beside the plot.
+      const swatch = button('appearance', '', '', () => {
+        selectCurve(rowIndex(entry));
+        card.showCurveControls();
+      });
+      swatch.className = 'curve-swatch';
+      swatch.title = strings.curve_appearance;
+      swatch.setAttribute('aria-label', strings.curve_appearance);
+      swatch.tabIndex = -1;
+      const failed = htmlElement('span', 'curve-failed-mark', '!');
+      failed.setAttribute('aria-hidden', 'true');
+      const name = htmlElement('span', 'legend-name');
+      // The pencil beside the name gives the curve a name; the name itself is for selecting the curve.
+      const pencil = button('rename', '', '\u270e', () => {
+        selectCurve(rowIndex(entry));
+        rename(entry);
+      });
+      pencil.className = 'legend-pencil';
+      pencil.title = strings.rename_hint;
+      pencil.setAttribute('aria-label', strings.rename_hint);
+      pencil.tabIndex = -1;
+      pencil.addEventListener('pointerenter', () => showEditHint(name, true));
+      pencil.addEventListener('pointerleave', () => { editHint.hidden = true; });
+      const removeButton = button('remove', 'trash', strings.remove_file, () => remove(rowIndex(entry)));
+      removeButton.tabIndex = -1;
+      const reason = htmlElement('span', 'legend-reason');
+      entry.parts = { eye, swatch, failed, name, reason, remove: removeButton };
+      entry.append(grip, eye, swatch, failed, name, pencil, removeButton, reason);
+      entry.addEventListener('click', () => {
+        // A click on a row, on its name too, is for looking at its curve.
+        selectFigure(false);
+        selectCurve(rowIndex(entry));
+      });
+      entry.addEventListener('dblclick', event => {
+        if (!event.target.closest('button, input, .legend-grip') && name.isConnected) rename(entry);
+      });
+      entry.addEventListener('pointerenter', () => setCurveHighlight(card, rowIndex(entry)));
+      entry.addEventListener('pointerleave', () => setCurveHighlight(card, -1));
+      return entry;
+    }
+    list.addEventListener('keydown', event => {
+      const entry = event.target;
+      if (entry.parentNode !== list) return;
+      const index = rowIndex(entry);
+      const last = list.children.length - 1;
+      const step = { ArrowUp: index - 1, ArrowDown: index + 1, Home: 0, End: last }[event.key];
+      if (step !== undefined) {
+        const position = Math.max(0, Math.min(last, step));
+        if (event.altKey) {
+          move(index, position);
+        } else {
+          selectCurve(position);
+          list.children[position].focus();
+        }
+      } else if (event.key === ' ') {
+        toggleVisible(index);
+      } else if (event.key === 'Enter' || event.key === 'F2') {
+        selectCurve(index);
+        rename(entry);
+      } else if (event.key === 'Delete') {
+        remove(index);
+      } else {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+    });
+
+    const handle = htmlElement('span', 'legend-resize');
+    handle.tabIndex = 0;
+    handle.setAttribute('role', 'separator');
+    handle.setAttribute('aria-orientation', 'vertical');
+    handle.setAttribute('aria-label', strings.legend_resize);
+    handle.title = strings.legend_resize;
+    function setWidth(width) {
+      const room = workspace.getBoundingClientRect().width;
+      drawerWidths.set(card.family, Math.round(Math.max(136, Math.min(room * .45, width))));
+      card.refresh();
+    }
+    handle.addEventListener('pointerdown', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      const start = drawer.getBoundingClientRect().width;
+      const follow = next => setWidth(start + next.clientX - event.clientX);
+      const finish = () => {
+        window.removeEventListener('pointermove', follow);
+        window.removeEventListener('pointerup', finish);
+        window.removeEventListener('pointercancel', finish);
+      };
+      window.addEventListener('pointermove', follow);
+      window.addEventListener('pointerup', finish);
+      window.addEventListener('pointercancel', finish);
+    });
+    handle.addEventListener('keydown', event => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      event.preventDefault();
+      event.stopPropagation();
+      setWidth(drawer.getBoundingClientRect().width + (event.key === 'ArrowLeft' ? -16 : 16));
+    });
+    drawer.addEventListener('pointerdown', event => {
+      if (!event.target.closest('.legend-resize')) selectFigure(false);
+    });
+
+    inner.append(bar, status, list, add);
+    drawer.append(inner, handle);
+    let shownSelection = null;
+    return {
+      drawer,
+      sync(object) {
+        // With no source the legend is what the figure has to show: sources are added from it.
+        const open = object.figure.show_legend || !object.curves.length;
+        dom.classList.toggle('legend-open', open);
+        const width = drawerWidths.get(card.family);
+        if (width) dom.style.setProperty('--legend-width', `${width}px`);
+        else dom.style.removeProperty('--legend-width');
+        setIcon(toggle, 'legend', open ? strings.legend_hide : strings.legend_show);
+        toggle.setAttribute('aria-expanded', String(open));
+        toggle.disabled = !object.curves.length;
+        const addition = additions.get(card.family);
+        const running = Boolean(addition?.running);
+        // Only a figure that records how it was calculated can take more sources.
+        add.hidden = !object.can_add;
+        add.disabled = running;
+        status.hidden = !running && !addition?.message;
+        if (!status.hidden) {
+          statusText.textContent = running
+            ? strings.adding.replace('{done}', addition.done).replace('{total}', addition.total)
+            : addition.message;
+          if (running) {
+            statusAction.classList.remove('icon-button');
+            statusAction.replaceChildren(document.createTextNode(strings.cancel));
+            statusAction.removeAttribute('title');
+            statusAction.removeAttribute('aria-label');
+          } else {
+            setIcon(statusAction, 'close', strings.dismiss);
+          }
+        }
+
+        const focused = [...list.children].indexOf(document.activeElement);
+        while (list.children.length > object.curves.length) list.lastChild.remove();
+        while (list.children.length < object.curves.length) list.append(makeRow());
+        const hidden = new Set(object.state.hidden_sources);
+        const chosen = object.state.selected_index ?? null;
+        object.curves.forEach((curve, position) => {
+          const entry = list.children[position];
+          const parts = entry.parts;
+          const failed = !curve.x.length;
+          const visible = !failed && !hidden.has(curve.source);
+          const active = curve.index === chosen;
+          entry.dataset.curveIndex = String(curve.index);
+          entry.classList.toggle('failed', failed);
+          entry.classList.toggle('muted', !failed && !visible);
+          entry.classList.toggle('active', active);
+          entry.setAttribute('aria-selected', String(active));
+          // One row of the list takes the Tab key; the arrow keys go on from it.
+          entry.tabIndex = curve.index === (chosen ?? object.curves[0].index) ? 0 : -1;
+          // The whole name of a long file, and where the file is, are read by resting on its row.
+          entry.title = [curve.source, curve.error].filter(Boolean).join('\n');
+          setIcon(parts.eye, visible ? 'eye' : 'eye_off', strings.curve_visible);
+          parts.eye.setAttribute('aria-pressed', String(visible));
+          parts.eye.disabled = failed;
+          parts.swatch.hidden = failed;
+          parts.failed.hidden = !failed;
+          parts.swatch.style.background = failed ? '' : curve.color;
+          parts.name.textContent = curve.name;
+          parts.reason.textContent = curve.error;
+          parts.reason.hidden = !failed || !curve.error;
+        });
+        const rows = list.children;
+        if (focused >= 0 && rows.length) {
+          const target = rows[chosen !== null ? object.curves.findIndex(curve => curve.index === chosen)
+            : Math.min(focused, rows.length - 1)];
+          if (target && document.activeElement !== target) target.focus({ preventScroll: true });
+        }
+        if (chosen !== shownSelection) {
+          shownSelection = chosen;
+          const entry = rows[object.curves.findIndex(curve => curve.index === chosen)];
+          if (entry) {
+            if (entry.offsetTop < list.scrollTop) list.scrollTop = entry.offsetTop;
+            else if (entry.offsetTop + entry.offsetHeight > list.scrollTop + list.clientHeight) {
+              list.scrollTop = entry.offsetTop + entry.offsetHeight - list.clientHeight;
+            }
+          }
+        }
+      },
+    };
   }
-  function showElementTools(element, event) {
-    surface.querySelector('.axis-label-editor')?.remove();
-    card.element = element;
-    const bounds = surface.getBoundingClientRect();
-    card.toolAnchor = event?.detail
-      ? { x: (event.clientX - bounds.left) / bounds.width, y: (event.clientY - bounds.top) / bounds.height }
-      : { x: .5, y: .15 };
-    card.syncTools();
-    positionElementTools();
-  }
-  function positionElementTools() {
-    if (contextTools.hidden) return;
-    const bounds = surface.getBoundingClientRect();
-    const cardBounds = dom.getBoundingClientRect();
-    const anchor = card.toolAnchor || { x: .5, y: .15 };
-    const x = bounds.left - cardBounds.left + bounds.width * anchor.x;
-    const y = bounds.top - cardBounds.top + bounds.height * anchor.y;
-    contextTools.style.left = `${Math.max(8, Math.min(x - contextTools.offsetWidth / 2,
-      cardBounds.width - contextTools.offsetWidth - 8))}px`;
-    const below = y + 18;
-    contextTools.style.top = `${Math.max(bounds.top - cardBounds.top,
-      below + contextTools.offsetHeight > bounds.bottom - cardBounds.top
-        ? y - contextTools.offsetHeight - 18 : below)}px`;
-  }
+  const legend = kind === 'image' ? null : buildLegend();
 
   const navigation = document.createElement('div');
   navigation.className = 'plot-navigation';
@@ -1031,8 +1363,8 @@ function plotNodeView(node, view, getPos) {
     button.addEventListener('mousedown', event => event.preventDefault());
     button.addEventListener('click', () => {
       selectFigure();
-      hideElementTools();
       if (name === 'home') {
+        lookAt(card.family, { view_range: null });
         bridge.setPlotControl(id, 'view_range', 'auto');
       } else if (name === 'undo_mark') {
         bridge.setPlotControl(id, 'undo_mark', '');
@@ -1062,7 +1394,6 @@ function plotNodeView(node, view, getPos) {
       const bounds = surface.getBoundingClientRect();
       if (bounds.width <= 0 || bounds.height <= 0) return;
       renderPlot(card);
-      positionElementTools();
       positionAxisEditor();
       const ratio = window.devicePixelRatio || 1;
       bridge.previewSize(id, Math.round(bounds.width * ratio), Math.round(bounds.height * ratio));
@@ -1075,7 +1406,6 @@ function plotNodeView(node, view, getPos) {
   resize.addEventListener('pointerdown', event => {
     event.preventDefault();
     event.stopPropagation();
-    hideElementTools();
     selectFigure();
     card.resizing = true;
     const start = dom.getBoundingClientRect();
@@ -1123,11 +1453,16 @@ function plotNodeView(node, view, getPos) {
     );
   });
 
+  // Where the figure is looked at is the same for every version of it, and no step to undo.
+  function showRange(ranges) {
+    card.preview = null;
+    lookAt(card.family, { view_range: ranges });
+    bridge.setPlotControl(id, 'view_range', JSON.stringify(ranges));
+  }
   let gesture = null;
   surface.addEventListener('pointerdown', event => {
     if (event.button !== 0 || event.target.closest('.plot-resize, input, .figure-editable') || !card.chart || card.mode === 'mark') return;
     selectFigure();
-    hideElementTools();
     const { chart, scales } = card.chart;
     const bounds = svg.getBoundingClientRect();
     const x = (event.clientX - bounds.left) * chart.width / bounds.width;
@@ -1151,10 +1486,11 @@ function plotNodeView(node, view, getPos) {
     if (card.mode === 'pan') {
       const dx = (gesture.x - x) / (chart.width - chart.left - chart.right);
       const dy = (y - gesture.y) / (chart.height - chart.top - chart.bottom);
-      objects[id].state.view_range = gesture.ranges.map((range, index) => {
+      gesture.shown = gesture.ranges.map((range, index) => {
         const shift = (index === 0 ? dx : dy) * (range[1] - range[0]);
         return range.map(value => value + shift);
       });
+      card.preview = { state: { view_range: gesture.shown } };
       renderPlot(card);
     } else {
       let box = svg.querySelector('.zoom-box');
@@ -1177,30 +1513,31 @@ function plotNodeView(node, view, getPos) {
     gesture = null;
     if (cancelled || !current.moved) {
       if (cancelled) {
-        objects[id].state.view_range = current.ranges;
+        card.preview = null;
         renderPlot(card);
       }
       return;
     }
     card.ignoreClick = true;
     setTimeout(() => { card.ignoreClick = false; }, 0);
-    if (card.mode === 'zoom' && card.chart && current.end) {
-      const { chart } = card.chart;
-      const xValue = pixel => current.ranges[0][0] + (pixel - chart.left)
-        / (chart.width - chart.left - chart.right) * (current.ranges[0][1] - current.ranges[0][0]);
-      const yValue = pixel => current.ranges[1][1] - (pixel - chart.top)
-        / (chart.height - chart.top - chart.bottom) * (current.ranges[1][1] - current.ranges[1][0]);
-      if (Math.abs(current.end.x - current.x) < 4 || Math.abs(current.end.y - current.y) < 4) {
-        renderPlot(card);
-        return;
-      }
-      objects[id].state.view_range = [
-        [xValue(current.x), xValue(current.end.x)].sort((a, b) => a - b),
-        [yValue(current.y), yValue(current.end.y)].sort((a, b) => a - b),
-      ];
+    if (card.mode === 'pan') {
+      showRange(current.shown);
+      return;
     }
-    bridge.setPlotControl(id, 'view_range', JSON.stringify(objects[id].state.view_range));
-    renderPlot(card);
+    if (!card.chart || !current.end
+      || Math.abs(current.end.x - current.x) < 4 || Math.abs(current.end.y - current.y) < 4) {
+      renderPlot(card);
+      return;
+    }
+    const { chart } = card.chart;
+    const xValue = pixel => current.ranges[0][0] + (pixel - chart.left)
+      / (chart.width - chart.left - chart.right) * (current.ranges[0][1] - current.ranges[0][0]);
+    const yValue = pixel => current.ranges[1][1] - (pixel - chart.top)
+      / (chart.height - chart.top - chart.bottom) * (current.ranges[1][1] - current.ranges[1][0]);
+    showRange([
+      [xValue(current.x), xValue(current.end.x)].sort((a, b) => a - b),
+      [yValue(current.y), yValue(current.end.y)].sort((a, b) => a - b),
+    ]);
   }
   surface.addEventListener('pointerup', () => finishGesture(false));
   surface.addEventListener('pointercancel', () => finishGesture(true));
@@ -1208,17 +1545,12 @@ function plotNodeView(node, view, getPos) {
     if (!dom.classList.contains('selected') || !(event.ctrlKey || event.metaKey) || !card.chart) return;
     event.preventDefault();
     const factor = Math.exp(Math.max(-1, Math.min(1, event.deltaY * .002)));
-    const ranges = [card.chart.scales.xRange, card.chart.scales.yRange].map(range => {
+    showRange([card.chart.scales.xRange, card.chart.scales.yRange].map(range => {
       const middle = (range[0] + range[1]) / 2;
       return range.map(value => middle + (value - middle) * factor);
-    });
-    objects[id].state.view_range = ranges;
-    bridge.setPlotControl(id, 'view_range', JSON.stringify(ranges));
-    renderPlot(card);
+    }));
   }, { passive: false });
 
-  let lastHover = '';
-  let lastBridgeHover = 0;
   let pendingPointer = null;
   let pointerFrame = 0;
   svg.addEventListener('pointermove', event => {
@@ -1258,25 +1590,14 @@ function plotNodeView(node, view, getPos) {
       const point = nearest.point;
       if (point < 0) return;
       setCurveHighlight(card, nearest.index);
-      const filename = curve.source.split(/[\\/]/).at(-1);
       const figure = object.figure;
-      readout.textContent = `${filename} · ${figure.x_label}=${tickText(curve.x[point])} ${unitText(figure.x_units)} · ${figure.y_label}=${tickText(curve.y[point])} ${unitText(figure.y_units)}`;
+      readout.textContent = `${curve.name} · ${figure.x_label}=${tickText(curve.x[point])} ${unitText(figure.x_units)} · ${figure.y_label}=${tickText(curve.y[point])} ${unitText(figure.y_units)}`;
       svg.setAttribute('aria-label', readout.textContent);
-      const token = `${nearest.index}:${point}`;
-      const now = performance.now();
-      const curveChanged = lastHover.split(':', 1)[0] !== String(nearest.index);
-      if (curveChanged || (lastHover !== token && now - lastBridgeHover >= 40)) {
-        bridge.curveHovered(id, nearest.index, point);
-        lastBridgeHover = now;
-      }
-      lastHover = token;
     });
   });
   svg.addEventListener('pointerleave', () => {
     setCurveHighlight(card, -1);
     readout.textContent = idleReadout;
-    if (lastHover) bridge.curveHovered(id, -1, -1);
-    lastHover = '';
   });
   svg.addEventListener('click', event => {
     if (card.ignoreClick) {
@@ -1288,8 +1609,6 @@ function plotNodeView(node, view, getPos) {
       event.preventDefault();
       event.stopPropagation();
       selectFigure();
-      hideElementTools('axis');
-      bridge.curveSelected(id, -1);
       const direction = axis.dataset.figureLabel;
       const editor = document.createElement('div');
       editor.className = 'axis-label-editor';
@@ -1332,8 +1651,7 @@ function plotNodeView(node, view, getPos) {
     const hit = event.target.closest('[data-curve-index]');
     if (!hit) {
       selectFigure();
-      hideElementTools();
-      bridge.curveSelected(id, -1);
+      selectCurve(null);
       return;
     }
     event.preventDefault();
@@ -1343,8 +1661,8 @@ function plotNodeView(node, view, getPos) {
     if (!nearest) return;
     const index = nearest.index;
     selectFigure();
-    if (card.mode !== 'mark') showElementTools('curve', event);
-    bridge.curveSelected(id, index);
+    // The curve's row in the legend is where it is named and styled.
+    selectCurve(index);
     if (card.mode === 'mark' && card.chart) {
       const curve = objects[id].curves.find(item => item.index === index);
       const point = nearestSample(curve, event.clientX, event.clientY, svg,
@@ -1364,27 +1682,21 @@ function plotNodeView(node, view, getPos) {
     if (!hit) return;
     event.preventDefault();
     event.stopPropagation();
-    const index = Number(hit.dataset.curveIndex);
-    showElementTools('curve');
     view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, getPos())));
-    bridge.curveSelected(id, index);
+    selectCurve(Number(hit.dataset.curveIndex));
   });
 
   const footer = document.createElement('div');
   footer.className = 'plot-footer';
   footer.append(navigation, readout);
   plotBody.append(surface, resize);
-  const legend = document.createElement('div');
-  legend.className = 'plot-legend';
-  legend.setAttribute('aria-label', strings.legend);
-  // The plot stays in the middle; a figure's inputs open on either side of it and the
-  // appearance inspector takes the right-hand side.
+  // The legend is on the left of the plot and Figure settings opens on its right.
   const center = htmlElement('div', 'plot-center');
-  center.append(plotBody, legend, footer);
+  center.append(plotBody, footer);
   const workspace = htmlElement('div', 'plot-workspace');
+  if (legend) workspace.append(legend.drawer);
   workspace.append(center);
   dom.append(header, workspace);
-  dom.append(contextTools);
   function positionAxisEditor() {
     const axisEditor = surface.querySelector('.axis-label-editor');
     if (!axisEditor) return;
@@ -1398,17 +1710,18 @@ function plotNodeView(node, view, getPos) {
       : surfaceBounds.width - 20, Math.max(200, axisEditor.dataset.axis === 'y' ? bounds.height + 40 : bounds.width + 40))}px`;
   }
   const card = {
-    id,
+    get id() { return id; },
+    // The same for every version of the figure: what is kept while the card shows one after another.
+    get family() { return objects[id]?.figure_id || id; },
     hoveredIndex: -1,
     chart: null,
+    preview: null,
     surface,
     svg,
     readout,
-    contextTools,
-    get expanded() { return expandedFigures.has(id); },
+    get expanded() { return expandedFigures.has(card.family); },
     resizing: false,
     mode: 'pan',
-    element: null,
     continueWriting() {
       setNavigationMode('pan');
       continueWriting();
@@ -1417,9 +1730,8 @@ function plotNodeView(node, view, getPos) {
       settings.focus();
     },
     openSettings(focus = false) {
-      hideElementTools();
       settingsPanel.closest('.plot-card')?.classList.remove('settings-open');
-      settingsFigureId = id;
+      settingsFigureId = card.family;
       settingsBody.replaceChildren(figureSection);
       workspace.append(settingsPanel);
       settingsPanel.hidden = false;
@@ -1431,8 +1743,9 @@ function plotNodeView(node, view, getPos) {
       const object = objects[id];
       if (!object) return;
       const state = object.state;
-      settings.setAttribute('aria-expanded', String(settingsFigureId === id));
-      if (settingsFigureId === id) settingsPanel.dataset.objectId = id;
+      const open = settingsFigureId === card.family;
+      settings.setAttribute('aria-expanded', String(open));
+      if (open) settingsPanel.dataset.objectId = id;
       if (imageSettings) {
         imageSettings.colormap.value = state.colormap;
         imageSettings.scale.value = state.scale;
@@ -1442,74 +1755,46 @@ function plotNodeView(node, view, getPos) {
           input.disabled = state.auto;
           if (document.activeElement !== input) input.value = String(shownLimits[position]);
         });
-        styleSection.hidden = true;
-        contextTools.hidden = true;
-        card.selectedIndex = null;
         return;
       }
-      const {
-        spacing, spacingValue, palette, defaultLineStyle, defaultLineWidth, showLegend,
-        measurementHeading, measurementList,
-      } = curveSettings;
-      const reference = object.spacing_reference || 1;
-      const spacingPercent = Math.max(0, Math.min(300, Math.round(state.spacing / reference * 100)));
-      spacing.value = String(spacingPercent);
-      if (document.activeElement !== spacingValue) spacingValue.value = String(state.spacing);
+      const { spacing, spacingValue, palette, defaultLineStyle, defaultLineWidth } = curveSettings;
+      if (card.preview?.state?.spacing === undefined) {
+        const reference = object.spacing_reference || 1;
+        spacing.value = String(Math.max(0, Math.min(300, Math.round(state.spacing / reference * 100))));
+        if (document.activeElement !== spacingValue) spacingValue.value = String(Number(state.spacing.toPrecision(4)));
+      }
       spacingValue.title = spacingText(object, state.spacing);
       palette.value = state.palette;
       defaultLineStyle.value = state.default_line_style;
       if (document.activeElement !== defaultLineWidth) defaultLineWidth.value = String(state.default_line_width);
-      showLegend.checked = object.figure.show_legend;
-      const hidden = new Set(state.hidden_sources || []);
-      measurementHeading.textContent = strings.visible_curves.replace(
-        '{count}', String(object.curves.filter(curve => curve.x.length && !hidden.has(curve.source)).length),
-      );
-      const indices = [...measurementList.children].map(entry => Number(entry.dataset.curveIndex));
-      if (indices.join(',') !== object.curves.map(curve => curve.index).join(',')) {
-        measurementList.replaceChildren();
-        for (const curve of object.curves) {
-          const entry = document.createElement('label');
-          entry.className = 'measurement-visibility';
-          entry.dataset.curveIndex = String(curve.index);
-          const checkbox = document.createElement('input');
-          checkbox.type = 'checkbox';
-          checkbox.addEventListener('change', () => bridge.setPlotControl(id, 'visibility', String(curve.index)));
-          const name = document.createElement('span');
-          entry.append(checkbox, name);
-          measurementList.append(entry);
-        }
+      const { selectedSection, selectedName, color, usePalette, lineStyle, numbers, ranges } = curveSettings;
+      const curve = object.curves.find(item => item.index === (state.selected_index ?? null));
+      // A file that gave no curve has nothing to show: its row in the legend says why.
+      selectedSection.hidden = !curve?.x.length;
+      if (selectedSection.hidden) return;
+      selectedName.textContent = curve.name;
+      selectedName.title = curve.name;
+      if (card.preview?.curve?.color === undefined) color.value = curve.color;
+      usePalette.hidden = !curve.own_color;
+      lineStyle.value = curve.line_style;
+      for (const [control, number] of Object.entries(numbers)) {
+        if (document.activeElement !== number) number.value = String(curve[control]);
+        if (ranges[control] && card.preview?.curve?.[control] === undefined) ranges[control].value = String(curve[control]);
       }
-      for (const entry of measurementList.children) {
-        const curve = object.curves.find(item => item.index === Number(entry.dataset.curveIndex));
-        entry.firstChild.checked = !hidden.has(curve.source);
-        entry.lastChild.textContent = object.figure.legend_names[curve.index] || curve.source.split(/[\\/]/).at(-1);
-        entry.title = curve.source;
-      }
-      const selectedCurve = object.curves.find(item => item.index === state.selected_index);
-      styleSection.hidden = !selectedCurve || card.element !== 'curve';
-      contextTools.hidden = !dom.classList.contains('selected') || styleSection.hidden;
-      contextTools.setAttribute('aria-label', strings.curve_controls);
-      if (!selectedCurve) {
-        card.selectedIndex = null;
-        return;
-      }
-      card.selectedIndex = state.selected_index;
-      selectedSource.textContent = object.figure.legend_names[selectedCurve.index] || selectedCurve.source.split(/[\\/]/).at(-1);
-      selectedSource.title = selectedCurve.source;
-      color.value = selectedCurve.color;
-      lineStyle.value = selectedCurve.line_style;
-      lineWidth.value = String(selectedCurve.line_width);
-      if (document.activeElement !== lineWidthValue) lineWidthValue.value = String(selectedCurve.line_width);
-      gain.value = String(selectedCurve.gain);
-      if (document.activeElement !== gainValue) gainValue.value = String(selectedCurve.gain);
-      opacity.value = String(selectedCurve.opacity);
-      if (document.activeElement !== opacityValue) opacityValue.value = String(selectedCurve.opacity);
+    },
+    // The selected curve's controls, in the panel on the right of the plot.
+    showCurveControls() {
+      card.openSettings();
+      curveSettings.selectedSection.scrollIntoView({ block: 'nearest' });
     },
     refresh() {
       const object = objects[id];
       if (!object) return;
       if (document.activeElement !== title) title.value = object.title;
+      dom.setAttribute('aria-label', object.title);
+      svg.setAttribute('aria-label', object.title);
       count.textContent = kind === 'curves' && object.curves?.length === 1 ? '' : object.summary;
+      count.classList.toggle('attention', Boolean(object.failed));
       const analysisAction = tools.querySelector('[data-plot-action="analysis"]');
       if (analysisAction) analysisAction.hidden = !object.curves?.some(curve => curve.x.length);
       update.hidden = kind !== 'image' || !object.stale;
@@ -1521,93 +1806,60 @@ function plotNodeView(node, view, getPos) {
         dom.style.width = `${object.width}%`;
         surface.style.height = `${object.height}px`;
       }
-      legend.hidden = kind === 'image' || !object.figure.show_legend;
-      if (kind !== 'image' && document.activeElement?.closest('.plot-legend') !== legend) {
-        legend.replaceChildren();
-        for (const curve of object.curves) {
-          const entry = document.createElement('div');
-          entry.className = 'legend-entry';
-          entry.dataset.curveIndex = String(curve.index);
-          entry.classList.toggle('muted', object.state.hidden_sources.includes(curve.source));
-          entry.classList.toggle('active', object.state.selected_index === curve.index);
-          const swatch = document.createElement('button');
-          swatch.type = 'button';
-          swatch.className = 'curve-swatch';
-          swatch.style.backgroundColor = curve.color;
-          swatch.setAttribute('aria-label', strings.curve_controls);
-          swatch.title = strings.curve_controls;
-          swatch.addEventListener('mousedown', event => event.preventDefault());
-          swatch.addEventListener('click', event => {
-            selectFigure();
-            showElementTools('curve', event);
-            bridge.curveSelected(id, curve.index);
-          });
-          const name = document.createElement('input');
-          name.type = 'text';
-          name.maxLength = 256;
-          name.setAttribute('role', 'textbox');
-          name.setAttribute('aria-label', strings.legend_name);
-          name.dataset.figureField = `legend:${curve.index}`;
-          name.value = object.figure.legend_names[curve.index] || curve.source.split(/[\\/]/).at(-1);
-          makeEditable(name, `${strings.edit_legend_hint}\n${curve.source}`);
-          name.addEventListener('mousedown', () => selectFigure(false));
-          name.addEventListener('focus', () => {
-            hideElementTools('legend');
-            bridge.curveSelected(id, curve.index);
-          });
-          name.addEventListener('change', () => bridge.setFigureText(id, `legend:${curve.index}`, name.value));
-          name.addEventListener('keydown', event => {
-            event.stopPropagation();
-            if (event.key === 'Enter' || event.key === 'Escape') {
-              event.preventDefault();
-              if (event.key === 'Escape') name.value = object.figure.legend_names[curve.index] || curve.source.split(/[\\/]/).at(-1);
-              name.blur();
-            }
-          });
-          entry.addEventListener('pointerenter', () => setCurveHighlight(card, curve.index));
-          entry.addEventListener('pointerleave', () => setCurveHighlight(card, -1));
-          entry.append(swatch, name);
-          legend.append(entry);
-        }
-      }
+      legend?.sync(object);
       card.syncTools();
       renderPlot(card);
-      positionElementTools();
       positionAxisEditor();
     },
+    // The text shows another version of the figure: after a change to it, Undo or Redo.
+    show(next) {
+      if (cards.get(id) === card) cards.delete(id);
+      id = next;
+      dom.dataset.objectId = id;
+      cards.set(id, card);
+      card.preview = null;
+      card.refresh();
+      // Calibration, Mask Editing and Reduction go by the version the text shows.
+      queueMicrotask(syncDocument);
+    },
   };
+  dom.setAttribute('aria-label', objects[id]?.title || id);
   card.refresh();
   cards.set(id, card);
   liveCards.add(card);
-  if (settingsFigureId === id) card.openSettings();
+  if (settingsFigureId === card.family) card.openSettings();
   return {
     dom,
     stopEvent: event => !['dragover', 'drop'].includes(event.type),
     ignoreMutation: () => true,
     selectNode() {
       dom.classList.add('selected');
-      bridge.selectPlot(id);
       card.syncTools();
     },
     deselectNode() {
       dom.classList.remove('selected');
-      bridge.selectPlot('');
-      hideElementTools();
-      if (settingsFigureId === id && cards.get(id) === card) closeFigureSettings();
+      if (settingsFigureId === card.family) closeFigureSettings();
       surface.querySelector('.axis-label-editor')?.remove();
     },
-    update(next) { return objectId(next) === id; },
+    update(next) {
+      const shown = objectId(next);
+      if (shown === id) return true;
+      if (next.type !== node.type || !objects[shown] || objects[shown].figure_id !== card.family) return false;
+      card.show(shown);
+      return true;
+    },
     destroy() {
+      const family = card.family;
       resizeObserver.disconnect();
       cancelAnimationFrame(sizeFrame);
       cancelAnimationFrame(pointerFrame);
       liveCards.delete(card);
       if (cards.get(id) === card) cards.delete(id);
       requestAnimationFrame(() => {
-        if (settingsFigureId === id && !cards.has(id)) closeFigureSettings();
+        if (settingsFigureId === family && !familyCard(family)) closeFigureSettings();
       });
       document.querySelector('.milkdown')?.classList.toggle(
-        'has-expanded-figure', [...cards.values()].some(item => item.expanded),
+        'has-expanded-figure', [...liveCards].some(item => item.expanded),
       );
     },
   };
@@ -1811,10 +2063,13 @@ window.sciview = {
     object.stale = stale;
     for (const card of liveCards) if (card.id === id) card.refresh();
   },
-  setDocument(markdown, values) {
+  setDocument(markdown, values, change = applied) {
+    applied = change;
     closeFigureSettings();
-    objects = values;
-    expandedFigures.clear();
+    objects = {};
+    samples = {};
+    receive(values);
+    for (const kept of [expandedFigures, drawerWidths, additions]) kept.clear();
     suppress = true;
     editor.action(replaceAll(markdown, true));
     suppress = false;
@@ -1832,17 +2087,18 @@ window.sciview = {
     });
   },
   updateObjects(values) {
-    objects = values;
+    receive(values);
     for (const card of liveCards) card.refresh();
     updateOutline();
   },
+  // The figure version `id` as it is now; its arrays are the ones the page has.
   updatePlotState(id, presentation) {
     const object = objects[id];
     if (!object) {
       bridge.failed(strings.missing_object);
       return;
     }
-    for (const key of ['width', 'height', 'state', 'title', 'figure', 'display_note', 'limits', 'lut']) {
+    for (const key of ['width', 'height', 'state', 'title', 'figure', 'limits', 'lut', 'summary', 'failed', 'can_add']) {
       if (key in presentation) object[key] = presentation[key];
     }
     object.spacing_reference = presentation.spacing_reference || object.spacing_reference;
@@ -1853,34 +2109,48 @@ window.sciview = {
         if (style) Object.assign(curve, style);
       }
     }
-    for (const card of liveCards) if (card.id === id) card.refresh();
+    for (const card of liveCards) if (card.id === id) card.preview = null;
+    lookAt(object.figure_id, {
+      view_range: object.state.view_range, show_legend: object.figure.show_legend,
+      width: object.width, height: object.height,
+    });
     updateOutline();
   },
-  addPlot(id, after = null) {
+  // Files being added to a figure, or why none was: shown in its legend.
+  setAddition(figure, state) {
+    additions.set(figure, state);
+    for (const card of liveCards) if (card.family === figure) card.refresh();
+  },
+  addPlot(id, after = null, change = applied) {
+    applied = change;
     try {
       insertPlotAtSelection(id, after);
+      // The application goes by the text to know which figures the document shows.
+      syncDocument();
     } catch (error) {
       bridge.failed(String(error));
     }
   },
-  replacePlot(earlier, id) {
-    // One transaction, so Undo in the document brings the earlier figure back.
+  // Show the version `id` of a figure where the text shows its version `earlier`. One step of the
+  // document's history of its own, so Undo brings the earlier version back and Redo this one.
+  replacePlot(values, earlier, id, change = applied) {
+    applied = change;
+    receive(values);
     const view = editor.action(ctx => ctx.get(editorViewCtx));
-    let target = null;
+    const transaction = closeHistory(view.state.tr);
+    const selection = view.state.selection;
+    let selected = null;
     view.state.doc.descendants((node, offset) => {
-      if (earlier.includes(objectId(node))) target = { node, offset };
+      if (objectId(node) !== earlier) return;
+      const attrs = { ...node.attrs, src: `sciview-object:${id}` };
+      attrs[node.attrs.title ? 'title' : 'caption'] = `sciview:${id}`;
+      transaction.setNodeMarkup(offset, null, attrs);
+      if (selection instanceof NodeSelection && selection.from === offset) selected = offset;
     });
-    try {
-      if (!target) {
-        insertPlotAtSelection(id);
-        return;
-      }
-      const attrs = { ...target.node.attrs, src: `sciview-object:${id}` };
-      attrs[target.node.attrs.title ? 'title' : 'caption'] = `sciview:${id}`;
-      view.dispatch(view.state.tr.setNodeMarkup(target.offset, null, attrs).scrollIntoView());
-    } catch (error) {
-      bridge.failed(String(error));
-    }
+    // The figure stays the selected block: its settings and tools stay open through the change.
+    if (selected !== null) transaction.setSelection(NodeSelection.create(transaction.doc, selected));
+    if (transaction.docChanged) view.dispatch(transaction);
+    syncDocument();
   },
   navigate,
   toggleOutline(visible) {
@@ -1891,15 +2161,6 @@ window.sciview = {
     toggle.title = visible ? strings.outline_hide : strings.outline_show;
     toggle.setAttribute('aria-label', toggle.title);
   },
-  highlightCurve(id, index) {
-    const card = cards.get(id);
-    if (!card || card.hoveredIndex === index) return;
-    setCurveHighlight(card, index);
-  },
-  clearSelection() {
-    const view = editor.action(ctx => ctx.get(editorViewCtx));
-    view.dispatch(view.state.tr.setSelection(TextSelection.atEnd(view.state.doc)));
-  },
 };
 
 function configureShell() {
@@ -1908,14 +2169,14 @@ function configureShell() {
   closeSettings.title = strings.close_inspector;
   closeSettings.setAttribute('aria-label', strings.close_inspector);
   closeSettings.addEventListener('click', () => {
-    const card = cards.get(settingsFigureId);
+    const card = familyCard(settingsFigureId);
     closeFigureSettings();
     card?.focusSettings();
   });
   settingsPanel.addEventListener('keydown', event => {
     if (event.key !== 'Escape') return;
     event.preventDefault();
-    const card = cards.get(settingsFigureId);
+    const card = familyCard(settingsFigureId);
     closeFigureSettings();
     card?.focusSettings();
   });
@@ -2046,7 +2307,6 @@ new QWebChannel(qt.webChannelTransport, async channel => {
   editor = crepe.editor;
   // Serializing and shipping the whole document on every keystroke is the main typing cost;
   // coalesce it. Saves and snapshots read the editor directly through flush().
-  let syncTimer = 0;
   editor.config(ctx => {
     ctx.get(listenerCtx).updated((_ctx, doc) => {
       updateEmptyState(doc);
@@ -2055,12 +2315,9 @@ new QWebChannel(qt.webChannelTransport, async channel => {
         return;
       }
       clearTimeout(syncTimer);
-      syncTimer = setTimeout(() => {
-        // Report the document as it is now: the one this timer was armed for may be older than a
-        // save, or belong to a notebook that has since been replaced.
-        bridge.changed(flush());
-        updateOutline();
-      }, 250);
+      // The document is reported as it is when the timer fires: the one it was armed for may be
+      // older than a save, or belong to a notebook that has since been replaced.
+      syncTimer = setTimeout(syncDocument, 250);
     });
   }).use(plotViews);
   await crepe.create();

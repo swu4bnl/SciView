@@ -11,7 +11,7 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.colors import LogNorm
 from matplotlib.figure import Figure
 
-from sciview.core.notebook import CurveFigure, ImageFigure, ScientificObject
+from sciview.core.notebook import CurveFigure, ImageFigure, ScientificObject, source_name
 from sciview.settings.plot_style import DEFAULT_PLOT_STYLE, PlotStyle
 from sciview.settings.viewer_config import colormap_lut, resolve_matplotlib_colormap
 from sciview.processing.scientific_labels import INTENSITY, scientific_plot_title
@@ -21,6 +21,8 @@ REDUCTION_FIGURE_SIZE = (6.0, 4.0)
 TRANSFORM_FIGURE_SIZE = (6.0, 8.0)
 DEFAULT_PREVIEW_SIZE = (960, 480)
 PREVIEW_DPI = 100
+LEGEND_POINTS = 7
+LEGEND_CHARACTERS = 28
 LINE_DASHES = {"solid": "-", "dash": "--", "dot": ":", "dash_dot": "-."}
 
 
@@ -51,6 +53,11 @@ def curve_appearances(plot: CurveFigure, fallback_width: float = DEFAULT_PLOT_ST
     return appearances
 
 
+def legend_text(name: str) -> str:
+    """A name as the legend of a preview has room for it: a long one ends in an ellipsis, as in the page."""
+    return name if len(name) <= LEGEND_CHARACTERS else name[:LEGEND_CHARACTERS - 1] + "\u2026"
+
+
 def render_curve_figure(figure, axis, plot: CurveFigure, *, fallback_width: float = DEFAULT_PLOT_STYLE.line_width) -> None:
     axis.clear()
     hidden = set(plot.state.hidden_sources)
@@ -64,7 +71,7 @@ def render_curve_figure(figure, axis, plot: CurveFigure, *, fallback_width: floa
             curve.x, curve.y * look.gain + curve.index * plot.state.spacing,
             color=look.color, linewidth=look.line_width, linestyle=LINE_DASHES[look.line_style],
             alpha=look.opacity,
-            label=plot.figure.legend_names.get(curve.index, curve.source.replace("\\", "/").rsplit("/", 1)[-1]),
+            label=legend_text(plot.figure.legend_names.get(curve.index, source_name(curve.source))),
         )
     for index, point in plot.state.marks:
         curve = curves.get(index)
@@ -84,8 +91,14 @@ def render_curve_figure(figure, axis, plot: CurveFigure, *, fallback_width: floa
     if plot.state.view_range is not None:
         axis.set_xlim(*plot.state.view_range[0])
         axis.set_ylim(*plot.state.view_range[1])
-    if plot.figure.show_legend and axis.get_legend_handles_labels()[0]:
-        axis.legend(fontsize=8)
+    lines, labels = axis.get_legend_handles_labels()
+    if plot.figure.show_legend and lines:
+        # Beside the axes, in the columns its height asks for. A list that needs more than two is left out:
+        # it would leave the curves no room.
+        rows = max(1, int(figure.get_figheight() * 72 / (LEGEND_POINTS * 1.7)) - 1)
+        columns = -(-len(lines) // rows)
+        if columns <= 2:
+            figure.legend(lines, labels, loc="outside right upper", fontsize=LEGEND_POINTS, ncols=columns, frameon=False)
 
 
 def render_image_figure(figure, axis, plot: ImageFigure) -> None:

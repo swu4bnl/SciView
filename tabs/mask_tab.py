@@ -1392,13 +1392,8 @@ class MaskApp(BaseImageTab):
         if layer_index is None:
             return
         original = self.mask_layers[layer_index]
-        duplicate = MaskLayer(
-            original.data.copy(),
-            tr("mask.layer.duplicate_name", name=original.name),
-            original.visible,
-            combine_mode=original.combine_mode,
-        )
-        duplicate.source = original.source
+        duplicate = original.copy()
+        duplicate.name = tr("mask.layer.duplicate_name", name=original.name)
         self.mask_layers.insert(layer_index + 1, duplicate)
         self._update_layer_list()
         self.layer_list.setCurrentRow(self._list_row_for_layer(layer_index + 1))
@@ -1428,7 +1423,13 @@ class MaskApp(BaseImageTab):
         self.layer_list.setCurrentRow(self._list_row_for_layer(current_row + 1))
     
     def set_layers(self, layers) -> None:
-        """Replace the layer stack and publish the mask it composes."""
+        """Replace the layer stack and publish the mask it composes.
+
+        Undo and an unfinished drawing belong to the stack that was here: they end with it.
+        """
+        self.drawing_session.cancel_current_edit()
+        self._clear_polygon_feedback()
+        self.undo_stack.clear()
         self.mask_layers = list(layers)
         self._update_layer_list()
         self._update_combined_mask()

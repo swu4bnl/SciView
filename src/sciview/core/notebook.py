@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
 import json
 from pathlib import Path
@@ -35,6 +37,11 @@ def plain_value(value):
     if isinstance(value, Path):
         return str(value)
     return value
+
+
+def source_name(source: str) -> str:
+    """The file name of a source: what a legend calls its curve until the curve is given a name."""
+    return re.split(r"[\\/]", source)[-1] or source
 
 
 def _single_line(value: Any, limit: int = 256) -> bool:
@@ -333,6 +340,34 @@ class CurveFigure(ScientificObject):
         self.figure.validate(self.curves)
         self._validate_mask(self.mask)
 
+    def arranged(self, order: Sequence[int], added: Sequence[CurveData] = ()) -> CurveFigure:
+        """A new figure of the sources at ``order``, followed by ``added``.
+
+        A source left out of ``order`` is no longer in the figure; its file is not touched. Every
+        source that stays keeps its arrays, name, appearance and marks, whatever its new place.
+        """
+        order = list(order)
+        if len(set(order)) != len(order) or not all(0 <= index < len(self.sources) for index in order):
+            raise ValueError("Unknown source curve.")
+        place = {old: new for new, old in enumerate(order)}
+        curves = sorted(
+            (replace(curve, index=place[curve.index]) for curve in self.curves if curve.index in place),
+            key=lambda curve: curve.index,
+        )
+        curves += [replace(curve, index=len(order) + offset) for offset, curve in enumerate(added)]
+        sources = [self.sources[index] for index in order] + [curve.source for curve in added]
+        state = deepcopy(self.state)
+        state.curve_styles = {place[index]: style for index, style in state.curve_styles.items() if index in place}
+        state.marks = [[place[index], point] for index, point in state.marks if index in place]
+        state.selected_index = place.get(state.selected_index)
+        state.hidden_sources = [source for source in state.hidden_sources if source in sources]
+        figure = replace(self.figure, legend_names={
+            place[index]: name for index, name in self.figure.legend_names.items() if index in place
+        })
+        plot = replace(self, id=uuid4().hex, sources=sources, curves=curves, state=state, figure=figure, preview=b"")
+        plot.validate()
+        return plot
+
     def arrays(self) -> dict[str, np.ndarray]:
         arrays = {}
         for curve in self.curves:
@@ -522,11 +557,34 @@ class Notebook:
     markdown: str = ""
     objects: dict[str, ScientificObject] = field(default_factory=dict)
     path: Path | None = None
-    # Figures an update replaced. They stay so Undo can show them again; they are not figures of their own.
-    earlier: set[str] = field(default_factory=set)
+    # A figure changes by being replaced with a later version, and every version stays here so Undo in
+    # the text can show it again. Each later version, by id, with the id of the figure's first version.
+    first: dict[str, str] = field(default_factory=dict)
 
     def figure_count(self) -> int:
-        return len(self.objects) - len(self.earlier)
+        return len(self.objects) - len(self.first)
+
+    def versions(self, key: str) -> list[str]:
+        """Every version of the figure ``key`` is a version of, oldest first."""
+        first = self.first.get(key, key)
+        return [item for item in self.objects if self.first.get(item, item) == first]
+
+    def in_text(self, key: str) -> bool:
+        """Whether the text shows any version of that figure."""
+        return any(f"sciview:{item}" in self.markdown for item in self.versions(key))
+
+    def current(self, key: str) -> ScientificObject:
+        """The version of that figure the text shows; the newest one when the text shows none."""
+        versions = self.versions(key)
+        shown = [item for item in versions if f"sciview:{item}" in self.markdown]
+        return self.objects[(shown or versions)[-1]]
+
+    def replace_object(self, key: str, scientific_object: ScientificObject) -> str:
+        """Put a later version where the text shows the version ``key``."""
+        self.add_object(scientific_object)
+        self.first[scientific_object.id] = self.first.get(key, key)
+        self.markdown = self.markdown.replace(key, scientific_object.id)
+        return scientific_object.id
 
     def shown(self) -> dict[str, ScientificObject]:
         """The figures the text refers to; earlier versions kept for Undo are not content."""

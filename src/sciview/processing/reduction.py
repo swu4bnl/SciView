@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from importlib import import_module
 from types import SimpleNamespace
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -22,6 +22,9 @@ from sciview.processing.scientific_labels import reduction_axis_labels
 
 ReductionOperation = Literal["circular_average", "sector_average", "linecut_q", "linecut_angle"]
 LineMode = Literal["q", "angle", "qr", "qz"]
+
+# Operations that report intensity against q, so a recipe's q range applies to their result.
+Q_AXIS_OPERATIONS = ("circular_average", "sector_average", "linecut_q")
 
 # Bin count used by the pure-numpy fallback (no SciAnalysis) when bins_relative
 # is set, mirroring transform.py's identical fallback-scaling convention.
@@ -121,6 +124,29 @@ class ReductionResult:
             "y_label": self.y_label,
             "metadata": dict(self.metadata),
         }
+
+
+def within_q_limits(result: ReductionResult, q_min: float | None, q_max: float | None) -> ReductionResult:
+    """Keep the samples inside the requested q range.
+
+    SciAnalysis bins the whole unmasked detector and takes no q range, so the limits
+    select which of its bins are reported; the values of the bins that remain are unchanged.
+    """
+    keep = np.ones(result.x.shape, dtype=bool)
+    if q_min is not None:
+        keep &= result.x >= q_min
+    if q_max is not None:
+        keep &= result.x <= q_max
+    if keep.all():
+        return result
+    if not keep.any():
+        raise ValueError("The q limits leave no points of this curve.")
+    metadata = {
+        key: [item for item, kept in zip(value, keep) if kept]
+        if key in ("x_err", "y_err") and isinstance(value, list) and len(value) == keep.size else value
+        for key, value in result.metadata.items()
+    }
+    return replace(result, x=result.x[keep], y=result.y[keep], metadata=metadata)
 
 
 def effective_bins_relative(bins_relative: float | None, bins: int) -> float:
@@ -401,7 +427,12 @@ class ReductionBackend:
 
         scianalysis_data = _build_scianalysis_data(request)
         if scianalysis_data is not None:
-            return self._run_scianalysis(scianalysis_data, request)
+            result = self._run_scianalysis(scianalysis_data, request)
+            # Every caller gets the q range here, so a recipe gives the same arrays wherever it runs.
+            # The pixel fallback below has no q axis; its extent is radius_max.
+            if request.operation in Q_AXIS_OPERATIONS:
+                result = within_q_limits(result, request.q_min, request.q_max)
+            return result
 
         if request.operation in ("linecut_q", "linecut_angle"):
             if request.line_mode != "q":

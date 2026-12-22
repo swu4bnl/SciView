@@ -687,7 +687,7 @@ class SciAnaApp(QMainWindow):
                 self.tab_widget.widget(index).close()
         workers = [
             worker for worker in QApplication.instance().findChildren(QThread)
-            if worker.objectName() in {"image-browser-load", "waterfall-processing"} and worker.isRunning()
+            if worker.objectName() in {"image-browser-load", "figure-calculation"} and worker.isRunning()
         ]
         if workers:
             if not self._closing_browser_workers:
@@ -886,6 +886,13 @@ class SciAnaApp(QMainWindow):
         except Exception as exc:
             self.report_error(str(exc), exc)
 
+    def add_figure_sources(self, key: str):
+        """Select in Image Browser the images to add to a Notebook figure."""
+        try:
+            self.figure_edit.begin_add(key)
+        except Exception as exc:
+            self.report_error(str(exc), exc)
+
     def use_calibration(self, calibration):
         """Make one calibration the shared one, sized for the image on screen and shown in Calibration."""
         image = self.image_data
@@ -902,14 +909,12 @@ class SciAnaApp(QMainWindow):
         self.processing_tab("results").add_scientific_object(scientific_object)
         self._show_notebook()
 
-    def show_waterfall_source(self, path: str):
-        self.show_processing_tab("image_browser")
-        self.processing_tab("image_browser").show_source_path(path)
-
     def notify_processing_settings_changed(self, kind: str):
         for index, key in self._tab_icon_keys.items():
             if key == "results":
                 self.tab_widget.widget(index).mark_settings_changed(kind)
+        # The strip names what now differs from the figure being worked on.
+        self.figure_edit.refresh()
 
     def publish_shared_file_list(
         self,
@@ -1064,7 +1069,7 @@ class SciAnaApp(QMainWindow):
                     print(f"DEBUG: Error auto-publishing image from previous tab: {e}")
 
         self._render_current_tab_from_shared()
-        self.figure_edit.selection_changed()
+        self.figure_edit.refresh()
 
     def _render_current_tab_from_shared(self, *_args):
         """Render shared image data when a tab becomes active."""
@@ -1561,7 +1566,7 @@ def create_application():
     try:
         from tabs.image_browser_tab import ImageBrowserApp
         image_browser_tab = ImageBrowserApp(main_window)
-        image_browser_tab.selection_changed.connect(main_window.figure_edit.selection_changed)
+        image_browser_tab.selection_changed.connect(main_window.figure_edit.refresh)
         main_window.add_tab(image_browser_tab, tr('shell.image_browser'), icon_key="image_browser")
         _tab_done(t0)
     except ImportError as e:

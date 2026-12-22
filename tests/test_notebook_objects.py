@@ -18,7 +18,7 @@ from sciview.processing.notebook_results import reduction_figure, refresh_image_
 from sciview.processing.plot_rendering import figure_preview_png
 from sciview.processing.reduction import ReductionBackend, ReductionRequest
 from sciview.processing.transform import TransformRequest, TransformResult
-from sciview.processing.waterfall import notebook_waterfall_run, refresh_waterfall
+from sciview.processing.waterfall import notebook_waterfall_run
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -185,7 +185,7 @@ def test_reduction_and_transform_results_become_reusable_notebook_objects(tmp_pa
     np.testing.assert_array_equal(legacy_plot.curves[0].y, result.y)
     assert FigureMetadata.from_labels("q (Å⁻¹)", "I(q) (a.u.)") == FigureMetadata("q", "Å⁻¹", "I(q)", "a.u.")
 
-    # In-place refresh keeps identity, title, labels and presentation; incomplete runs are rejected.
+    # In-place refresh keeps identity, title, labels and presentation.
     doubled = TransformResult(
         "q_image", transform_result.image * 2, transform_result.x_axis, transform_result.y_axis,
         transform_result.x_label, transform_result.y_label, dict(transform_result.metadata),
@@ -193,11 +193,6 @@ def test_reduction_and_transform_results_become_reusable_notebook_objects(tmp_pa
     refresh_image_figure(image_figure, transform_request, doubled)
     assert (image_figure.title, image_figure.state.colormap, image_figure.figure.y_units) == ("Reciprocal map", "plasma", "1/Å")
     np.testing.assert_array_equal(image_figure.image, transform_result.image * 2)
-    cancelled = notebook_waterfall_run(curve_figure)
-    cancelled.cancelled = True
-    with pytest.raises(ValueError):
-        refresh_waterfall(curve_figure, cancelled)
-    np.testing.assert_array_equal(curve_figure.curves[0].y, result.y)
 
 
 @pytest.mark.parametrize("image", [
@@ -348,7 +343,6 @@ def test_processing_tabs_insert_results_into_notebook_and_reopen(tmp_path, monke
         assert reduction._current_result is not None
         reduction.add_notebook_button.click()
         assert window.tab_widget.currentWidget() is results
-        assert results.workspace.currentWidget() is results.notebook_workspace
         curve_key = next(iter(results.notebook.document.objects))
         curve_object = results.notebook.document.objects[curve_key]
         assert isinstance(curve_object, CurveFigure)
@@ -407,11 +401,9 @@ def test_processing_tabs_insert_results_into_notebook_and_reopen(tmp_path, monke
         assert inserted_markdown.index(f"sciview:{curve_key}") < inserted_markdown.index(
             f"sciview:{image_key}",
         ) < inserted_markdown.index("Notes before the next figure.")
-        results._active_object = None
-        results._inline_selected_object = None
         assert read_editor_value(
             results.notebook.page,
-            f"document.querySelector('.plot-card[data-object-id=\"{image_key}\"] .plot-legend').hidden",
+            f"document.querySelector('.plot-card[data-object-id=\"{image_key}\"] .plot-legend') === null",
         )
         assert read_editor_value(
             results.notebook.page,
@@ -422,8 +414,10 @@ def test_processing_tabs_insert_results_into_notebook_and_reopen(tmp_path, monke
             f"document.querySelector('.plot-card[data-object-id=\"{image_key}\"]').dispatchEvent("
             "new MouseEvent('mousedown', {bubbles: true}))",
         )
-        wait_until(lambda: results._inline_selected_object == image_key)
-        assert results._active_object is None
+        wait_until(lambda: read_editor_value(
+            results.notebook.page,
+            f"document.querySelector('.plot-card[data-object-id=\"{image_key}\"]').classList.contains('selected')",
+        ))
 
         # Changed tab settings mark dependent maps for Update; curve figures keep their own settings.
         import sciview.processing.waterfall as waterfall
@@ -461,7 +455,7 @@ def test_processing_tabs_insert_results_into_notebook_and_reopen(tmp_path, monke
         # A single curve handed over from Reduction carries no working inputs: it is described, not recomputed.
         curve_values = curve_object.curves[0].y.copy()
         curve_provenance = deepcopy(curve_object.provenance)
-        assert "processing" not in results.notebook.object_payload()[curve_key]
+        assert "processing" not in results.notebook.object_payload()["objects"][curve_key]
         assert not reductions
         assert results.notebook.document.objects[curve_key] is curve_object
         assert len(results.notebook.document.objects) == 2
@@ -504,8 +498,11 @@ def test_processing_tabs_insert_results_into_notebook_and_reopen(tmp_path, monke
         bridge.setFigureText(image_key, "y_units", "1/Å")
         bridge.setPlotControl(image_key, "colormap", "not-a-colormap")
         bridge.setPlotControl(image_key, "limits", "[500, 2]")
+        # Each change to a curve figure is a later version of it; the text shows the latest.
         bridge.setPlotControl(curve_key, "default_line_width", "2")
-        bridge.setFigureText(curve_key, "x_units", "pixel")
+        bridge.setFigureText(results.notebook.document.current(curve_key).id, "x_units", "pixel")
+        curve_object = results.notebook.document.current(curve_key)
+        curve_key = curve_object.id
         assert image_object.state == ImageState(
             colormap="plasma", scale="log", vmin=2.0, vmax=500.0, view_range=[[-1, 1], [0, 1.5]],
         )

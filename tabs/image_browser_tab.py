@@ -15,13 +15,13 @@ from typing import List, Dict, Optional, Tuple
 
 from PyQt6.QtWidgets import (
     QApplication, QWidget, QLabel, QPushButton, QVBoxLayout, QHBoxLayout,
-    QListWidget, QListWidgetItem, QCheckBox, QComboBox, QLineEdit,
+    QAbstractScrollArea, QListWidget, QListWidgetItem, QCheckBox, QComboBox, QLineEdit,
     QFileDialog, QMessageBox, QScrollArea, QSplitter,
     QSizePolicy, QStyle, QSlider, QSpinBox, QAbstractItemView,
-    QStyledItemDelegate,
+    QStyledItemDelegate, QStyleOptionViewItem,
 )
 from PyQt6.QtCore import QEvent, QItemSelectionModel, QSignalBlocker, Qt, QThread, pyqtSignal, QTimer, QSize
-from PyQt6.QtGui import QIcon, QPainter, QPixmap
+from PyQt6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPalette, QPixmap
 
 # Import base class and configuration
 from tabs.base_image_tab import BaseImageTab
@@ -56,14 +56,61 @@ from sciview.interfaces.stable_qt.utils.image_utils import ImageShapeConverter, 
 from sciview.session.session_cache import choose_path, load_dialog_state, save_dialog_state
 
 
+# On the last of the rows that stand above a folder's own: the pinned reference, or the checked images of other folders.
+LAST_RETAINED_ROLE = Qt.ItemDataRole.UserRole + 3
+# On a file row: the figure that is being given images has this file already.
+MEMBER_ROLE = Qt.ItemDataRole.UserRole + 4
+
+
 class DisplayedImageDelegate(QStyledItemDelegate):
-    """Distinguish the displayed frame from the native multi-selection."""
+    """How a file row looks.
+
+    In the ordinary list bold text tells the displayed frame from the native multi-selection.
+    While a figure is being given images a row has a checkbox, and its background is the image
+    looked at; the pointer leaves a neutral trace. The name of a file the figure has is gray,
+    checked or not; its checkbox is as any other.
+    """
+
+    muted = QColor("#808080")
 
     def initStyleOption(self, option, index):
         super().initStyleOption(option, index)
-        if index.data(Qt.ItemDataRole.UserRole + 2):
+        if index.data(Qt.ItemDataRole.CheckStateRole) is None and index.data(Qt.ItemDataRole.UserRole + 2):
             option.font.setBold(True)
             option.text = "▶ " + option.text
+        if index.data(MEMBER_ROLE):
+            for role in (QPalette.ColorRole.Text, QPalette.ColorRole.HighlightedText):
+                option.palette.setColor(role, self.muted)
+
+    def paint(self, painter, option, index):
+        if index.data(Qt.ItemDataRole.CheckStateRole) is not None and option.state & QStyle.StateFlag.State_MouseOver:
+            option = QStyleOptionViewItem(option)
+            option.state &= ~QStyle.StateFlag.State_MouseOver
+            if not option.state & QStyle.StateFlag.State_Selected:
+                trace = QColor(option.palette.color(QPalette.ColorRole.Text))
+                trace.setAlpha(28)
+                painter.fillRect(option.rect, trace)
+        super().paint(painter, option, index)
+        if index.data(LAST_RETAINED_ROLE):
+            # A hairline: the folder's own rows begin below.
+            line = QColor(option.palette.color(QPalette.ColorRole.Text))
+            line.setAlpha(90)
+            painter.fillRect(option.rect.left(), option.rect.bottom(), option.rect.width(), 1, line)
+
+
+class FileList(QListWidget):
+    """The folder's files. A row that becomes current is opened, so keyboard focus alone chooses none."""
+
+    def focusInEvent(self, event):
+        # An item view makes its first row current when focus arrives and no row is: a tab coming
+        # back on screen would open that file by itself.
+        QAbstractScrollArea.focusInEvent(self, event)
+        self.viewport().update()
+
+
+def file_key(path: str) -> str:
+    """One spelling of a file's path: a figure and a folder's listing may write the same file differently."""
+    return os.path.normcase(os.path.abspath(path))
 
 
 class ElidedLabel(QLabel):
@@ -455,6 +502,8 @@ class ImageSessionManager:
         self.collection = ImageCollection()
         self.callbacks = []  # Callbacks for when image list changes
         self._pinned_data = None
+        # The pinned reference, its array and the comparison shown with it, while they are set aside.
+        self._suspended_pin = None
         
         # Use shared cache manager for data caching
         self.cache_manager = ImageCacheManager(cache_limit=cache_limit)
@@ -607,6 +656,19 @@ class ImageSessionManager:
         self.collection.unpin()
         self._pinned_data = None
         self._notify_callbacks()
+
+    def suspend_pin(self):
+        """Set the pinned reference aside: nothing is pinned until ``resume_pin`` brings it back."""
+        if self._suspended_pin is None and self.collection.pinned_path is not None:
+            self._suspended_pin = (self.collection.pinned_path, self._pinned_data, self.collection.comparison_mode)
+            self.unpin()
+
+    def resume_pin(self):
+        """Pin the reference that was set aside again, with the comparison it was shown in."""
+        suspended, self._suspended_pin = self._suspended_pin, None
+        if suspended is not None and any(image.path == suspended[0] for image in self.images):
+            self.collection.pinned_path, self._pinned_data, self.collection.comparison_mode = suspended
+            self._notify_callbacks()
     
     def add_callback(self, callback):
         """Add callback for session changes"""
@@ -683,6 +745,17 @@ class ImageBrowserApp(BaseImageTab):
         self._added_folder_paths: list[str] = []
         self._last_browsed_folder: str = ""
         self._folder_dir_count: int = 0
+        # While a Notebook figure is being given images, rows have a checkbox and the checked images
+        # are the selection, in the order ``_in_folder_order`` gives. Rows keep their folder's order;
+        # checked images of other folders are rows above them. ``_figure_members`` are the files the
+        # figure has, each with its place in the figure; None for a Waterfall not made yet.
+        self._keeps_selection = False
+        self._figure_members: dict[str, int] | None = None
+        self._folder_top_count = 0
+        self._folder_rank: dict[str, int] = {}
+        # The row a range of checkboxes starts from; the checkbox the pointer is held on, with the state it was given.
+        self._check_anchor: str | None = None
+        self._check_drag: tuple[str, bool] | None = None
         self._navigating_sequence = False
         self._browser_load_worker: ImageLoadWorker | None = None
         self._pending_browser_path: str | None = None
@@ -970,7 +1043,7 @@ class ImageBrowserApp(BaseImageTab):
         contents_header.addWidget(self.folder_auto_refresh_button)
         layout.addLayout(contents_header)
 
-        self.folder_files_list = QListWidget()
+        self.folder_files_list = FileList()
         self.folder_files_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.folder_files_list.setItemDelegate(DisplayedImageDelegate(self.folder_files_list))
         self.folder_files_list.setDragEnabled(False)
@@ -989,6 +1062,7 @@ class ImageBrowserApp(BaseImageTab):
         self._comparison_row_path: str | None = None
         self._load_row_icons()
         self.folder_files_list.viewport().setMouseTracking(True)
+        self.folder_files_list.viewport().setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self.folder_files_list.viewport().installEventFilter(self)
         self.folder_files_list.installEventFilter(self)
         self.folder_files_list.setToolTip(tr("image_browser.compare.pin.hint"))
@@ -1245,9 +1319,12 @@ class ImageBrowserApp(BaseImageTab):
                     tr("image_browser.compare.pin_failed")
                 )
                 return
-        # Not forced: pinning only rebuilds the list when the pinned file lives
-        # outside the folder; otherwise just the row markers change.
+        # The pinned row goes to the top of the list, and back to its place when it is let go.
+        # The rows in view stay.
+        bar = self.folder_files_list.verticalScrollBar()
+        position = bar.value()
         self._refresh_folder_browser(stop_playback=False)
+        bar.setValue(position)
         self._refresh_file_row_markers((previous_pinned_path, file_path))
         self._update_display()
 
@@ -1255,6 +1332,7 @@ class ImageBrowserApp(BaseImageTab):
         """Load the themed A and B indicators that share the list's icon slot."""
         self._pin_icon = self._load_browser_icon('status_reference_a.svg')
         self._compare_icon = self._load_browser_icon('status_compare_b.svg')
+        self.folder_files_list.itemDelegate().muted = AppStyle.theme_colors()['muted']
         # A translucent copy previews the pin while the pointer is over a row's icon.
         size = self.folder_files_list.iconSize()
         pixmap = QPixmap(size)
@@ -1282,16 +1360,27 @@ class ImageBrowserApp(BaseImageTab):
         self._comparison_row_path = path
         self._refresh_file_row_markers((previous_path, path))
 
+    def _checkbox_right(self, item) -> int:
+        """Where a row's checkbox ends: a click up to there is on the checkbox, not on the name."""
+        rows = self.folder_files_list
+        option = QStyleOptionViewItem()
+        option.initFrom(rows)
+        option.rect = rows.visualItemRect(item)
+        option.features |= QStyleOptionViewItem.ViewItemFeature.HasCheckIndicator
+        box = rows.style().subElementRect(QStyle.SubElement.SE_ItemViewItemCheckIndicator, option, rows)
+        return box.right() + AppStyle.control_px(4)
+
     def _pin_target_row(self, pos) -> int:
         """Return the file row whose leading pin slot contains ``pos``, else -1."""
-        item = self.folder_files_list.itemAt(pos)
-        if item is None or item.data(Qt.ItemDataRole.UserRole + 1) == "dir":
+        rows = self.folder_files_list
+        item = rows.itemAt(pos)
+        # Beside checkboxes rows have no icon and nothing is pinned.
+        if item is None or self._keeps_selection or item.data(Qt.ItemDataRole.UserRole + 1) == "dir":
             return -1
-        rect = self.folder_files_list.visualItemRect(item)
-        slot_width = self.folder_files_list.iconSize().width() + AppStyle.control_px(12)
-        if pos.x() > rect.left() + slot_width:
+        left = rows.visualItemRect(item).left()
+        if pos.x() > left + rows.iconSize().width() + AppStyle.control_px(12):
             return -1
-        return self.folder_files_list.row(item)
+        return rows.row(item)
 
     def _set_pin_hover_row(self, row: int) -> None:
         if row == self._pin_hover_row:
@@ -1337,6 +1426,7 @@ class ImageBrowserApp(BaseImageTab):
                 event.type() == QEvent.Type.KeyPress
                 and event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down)
                 and not event.modifiers()
+                and not self._keeps_selection
                 and len(self.session_manager.collection.selected_paths) > 1
             ):
                 paths = self._folder_sequence_paths()
@@ -1349,14 +1439,34 @@ class ImageBrowserApp(BaseImageTab):
                 self._seek_folder_sequence(index)
                 event.accept()
                 return True
+            if self._keeps_selection and event.matches(QKeySequence.StandardKey.SelectAll):
+                # All of the folder shown, as Ctrl+A selects all of it otherwise; what is checked elsewhere stays.
+                if event.type() == QEvent.Type.KeyPress and not event.isAutoRepeat():
+                    first = self._folder_top_count + self._folder_dir_count
+                    self._check_rows(
+                        [self.folder_files_list.item(first + rank) for rank in range(len(self._folder_rank))], True,
+                    )
+                event.accept()
+                return True
             if event.key() == Qt.Key.Key_Space and not event.modifiers():
-                if not event.isAutoRepeat():
+                if self._keeps_selection:
+                    # Space is the checkbox of the row looked at.
+                    item = self.folder_files_list.currentItem()
+                    if (
+                        event.type() == QEvent.Type.KeyPress and not event.isAutoRepeat()
+                        and item is not None and item.data(Qt.ItemDataRole.CheckStateRole) is not None
+                    ):
+                        self._check_anchor = item.data(Qt.ItemDataRole.UserRole)
+                        self._check_rows([item], item.checkState() != Qt.CheckState.Checked)
+                elif not event.isAutoRepeat():
                     self._set_hold_shows_selected(
                         event.type() == QEvent.Type.KeyPress
                     )
                 event.accept()
                 return True
         if watched is self.folder_files_list.viewport():
+            if self._keeps_selection and self._check_by_mouse(event):
+                return True
             if event.type() == QEvent.Type.MouseMove:
                 self._set_pin_hover_row(self._pin_target_row(event.position().toPoint()))
             elif event.type() == QEvent.Type.Leave:
@@ -1549,9 +1659,14 @@ class ImageBrowserApp(BaseImageTab):
         if path is None:
             return -1
         try:
-            return self._folder_dir_count + self._folder_list_image_paths.index(path)
+            index = self._folder_list_image_paths.index(path)
         except ValueError:
             return -1
+        return self._folder_row_at(index)
+
+    def _folder_row_at(self, index: int) -> int:
+        """The list row of the image at ``index``: checked images of other folders, then subfolders, then the folder's."""
+        return index if index < self._folder_top_count else index + self._folder_dir_count
 
     def _refresh_file_row_markers(self, paths) -> None:
         """Update only the rows for ``paths`` (e.g. the old and new pinned file)."""
@@ -1576,13 +1691,38 @@ class ImageBrowserApp(BaseImageTab):
             item.setIcon(self._compare_icon)
             item.setToolTip(tr("image_browser.compare.current_row.tooltip"))
         else:
-            item.setIcon(self._file_icon)
-            item.setToolTip(item.text() + "\n" + tr("image_browser.compare.file_row.pin_hint"))
+            self._plain_file_row(item)
         if item.data(Qt.ItemDataRole.UserRole + 2):
             item.setToolTip(
                 tr("image_browser.task.displayed_file", filename=item.text())
                 + "\n" + item.toolTip()
             )
+
+    def _plain_file_row(self, item) -> None:
+        """A row with no part in a comparison: the file's icon, or beside a checkbox the name alone."""
+        if item.data(Qt.ItemDataRole.CheckStateRole) is None:
+            item.setIcon(self._file_icon)
+            item.setToolTip(item.text() + "\n" + tr("image_browser.compare.file_row.pin_hint"))
+            return
+        item.setIcon(QIcon())
+        path = item.data(Qt.ItemDataRole.UserRole)
+        # The name in full; for an image of another folder, where it is.
+        tip = item.text() if path in self._folder_rank else path
+        if item.data(MEMBER_ROLE):
+            tip += "\n" + tr("image_browser.member_row.tooltip")
+        item.setToolTip(tip)
+
+    def _file_row(self, path: str, name: str, checked: bool = False) -> QListWidgetItem:
+        """The row of one image; with a checkbox while a figure is being given images."""
+        item = QListWidgetItem(name)
+        item.setData(Qt.ItemDataRole.UserRole, path)
+        if self._keeps_selection:
+            item.setData(MEMBER_ROLE, self._is_member(path))
+            # The box is checked by the Browser's own reading of the mouse and the keyboard.
+            item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
+        self._plain_file_row(item)
+        return item
 
     def _activate_exploration_task(self, task: str) -> None:
         self._stop_folder_playback()
@@ -2334,8 +2474,11 @@ class ImageBrowserApp(BaseImageTab):
         """Return supported image paths from the selected folder after filter and sort."""
         return list(self._list_current_folder().files)
 
-    def _refresh_folder_browser(self, *_args, stop_playback=True, force=False):
-        """Refresh the folder image list without loading image data."""
+    def _refresh_folder_browser(self, *_args, stop_playback=True, force=False, selected=None):
+        """Refresh the folder image list without loading image data.
+
+        ``selected`` are the paths to select instead of the rows that are selected now.
+        """
         if stop_playback:
             self._stop_folder_playback()
 
@@ -2351,23 +2494,16 @@ class ImageBrowserApp(BaseImageTab):
             self.folder_up_button.setEnabled(can_go_up)
 
         listing = self._list_current_folder()
+        # The pinned reference is the first row, whatever folder it is of and whatever is looked at.
         pinned_reference = self.session_manager.collection.pinned_reference
-        pinned_outside_folder = None
-        if pinned_reference is not None:
-            pinned_name = Path(pinned_reference.path).name
-            in_folder = (
-                pinned_name in listing.file_names
-                and str(listing.directory / pinned_name) == pinned_reference.path
-            )
-            if not in_folder:
-                pinned_outside_folder = pinned_reference.path
+        pinned_path = pinned_reference.path if pinned_reference is not None else None
         # Polling compares plain names first; building 10,000+ paths for an
         # unchanged folder would otherwise dominate each auto-refresh.
         listing_key = (
             str(listing.directory),
             listing.file_names,
             listing.subfolder_names,
-            pinned_outside_folder,
+            pinned_path,
         )
         if not force and listing_key == self._folder_listing_key:
             if self.folder_path_input.text() and hasattr(self, 'loading_status_label'):
@@ -2385,48 +2521,72 @@ class ImageBrowserApp(BaseImageTab):
         path_strings = [
             os.path.join(directory_text, name) for name in listing.file_names
         ]
-        display_image_paths = list(path_strings)
-        if pinned_outside_folder is not None:
-            display_image_paths.append(pinned_outside_folder)
         subfolder_strings = [
             os.path.join(directory_text, name) for name in listing.subfolder_names
         ]
 
-        current_item = self.folder_files_list.currentItem()
-        current_path = current_item.data(Qt.ItemDataRole.UserRole) if current_item is not None else None
-        selected_paths = {
+        keeps = self._keeps_selection
+        collection = self.session_manager.collection
+        if keeps:
+            # Beside checkboxes the selected row is the image that is looked at; a row where only
+            # the keyboard stands is not.
+            current_path = collection.current_reference.path if collection.current_reference is not None else None
+        else:
+            current_item = self.folder_files_list.currentItem()
+            current_path = current_item.data(Qt.ItemDataRole.UserRole) if current_item is not None else None
+        selected_paths = set(selected) if selected is not None else {
             item.data(Qt.ItemDataRole.UserRole) for item in self.folder_files_list.selectedItems()
             if item.data(Qt.ItemDataRole.UserRole + 1) != "dir"
         }
+        # The folder's rows keep their places. Above them stand the pinned reference, or while a
+        # figure is being given images its checked images of other folders, in the order they are added.
+        self._folder_rank = {path: rank for rank, path in enumerate(path_strings)} if keeps else {}
+        if keeps:
+            collection.set_selection(self._in_folder_order(collection.selected_paths))
+        checked = {file_key(path) for path in collection.selected_paths} if keeps else set()
+        here = {file_key(path) for path in path_strings} if checked else set()
+        if keeps:
+            retained = [path for path in collection.selected_paths if file_key(path) not in here]
+        else:
+            retained = [pinned_path] if pinned_path is not None else []
+        names = dict(zip(path_strings, listing.file_names))
+        display_image_paths = [*retained, *(path for path in path_strings if path != pinned_path)]
 
+        self._folder_dir_count = len(subfolder_strings)
+        self._folder_top_count = len(retained)
+        self._check_drag = None
         folder_icon = self.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon)
         with QSignalBlocker(self.folder_files_list):
             self.folder_files_list.clear()
             self._pin_hover_row = -1
+
+            def add(file_path):
+                item = self._file_row(
+                    file_path, names.get(file_path) or os.path.basename(file_path),
+                    checked=file_key(file_path) in checked,
+                )
+                self.folder_files_list.addItem(item)
+                if not keeps and file_path in selected_paths:
+                    item.setSelected(True)
+
+            for file_path in retained:
+                add(file_path)
+            if retained:
+                self.folder_files_list.item(len(retained) - 1).setData(LAST_RETAINED_ROLE, True)
             for name, subfolder_path in zip(listing.subfolder_names, subfolder_strings):
                 item = QListWidgetItem(folder_icon, name)
                 item.setData(Qt.ItemDataRole.UserRole, subfolder_path)
                 item.setData(Qt.ItemDataRole.UserRole + 1, "dir")
                 self.folder_files_list.addItem(item)
-            pin_hint = "\n" + tr("image_browser.compare.file_row.pin_hint")
-            for name, file_path in zip(listing.file_names, path_strings):
-                item = QListWidgetItem(self._file_icon, name)
-                item.setData(Qt.ItemDataRole.UserRole, file_path)
-                item.setToolTip(name + pin_hint)
-                self.folder_files_list.addItem(item)
-                item.setSelected(file_path in selected_paths)
-            if pinned_outside_folder is not None:
-                pinned_item = QListWidgetItem(pinned_reference.filename)
-                pinned_item.setData(Qt.ItemDataRole.UserRole, pinned_reference.path)
-                self.folder_files_list.addItem(pinned_item)
-                pinned_item.setSelected(pinned_reference.path in selected_paths)
+            for file_path in display_image_paths[len(retained):]:
+                add(file_path)
             if current_path in display_image_paths:
                 self.folder_files_list.setCurrentRow(
-                    len(subfolder_strings) + display_image_paths.index(current_path),
-                    QItemSelectionModel.SelectionFlag.NoUpdate,
+                    self._folder_row_at(display_image_paths.index(current_path)),
+                    QItemSelectionModel.SelectionFlag.ClearAndSelect if keeps
+                    else QItemSelectionModel.SelectionFlag.NoUpdate,
                 )
 
-        self._folder_dir_count = len(subfolder_strings)
         self._folder_browser_dirs = subfolder_strings
         self._folder_browser_paths = path_strings
         self._folder_list_image_paths = display_image_paths
@@ -2438,10 +2598,8 @@ class ImageBrowserApp(BaseImageTab):
         if len(self._folder_sequence_paths()) < 2:
             self._stop_folder_playback()
         # New rows already show the plain file icon; only the A and B rows differ.
-        self._refresh_file_row_markers(
-            (pinned_reference.path, self._comparison_row_path)
-            if pinned_reference is not None else ()
-        )
+        if pinned_reference is not None:
+            self._refresh_file_row_markers((pinned_reference.path, self._comparison_row_path))
         self._update_browser_controls()
         file_count = len(path_strings)
         folder_count = len(subfolder_strings)
@@ -2493,6 +2651,9 @@ class ImageBrowserApp(BaseImageTab):
         file_path = item.data(Qt.ItemDataRole.UserRole)
         if not file_path:
             return
+        if self._keeps_selection and not item.isSelected():
+            # Beside checkboxes the row that is looked at is the selected one, however it became current.
+            item.setSelected(True)
 
         existing_index = next(
             (
@@ -2550,23 +2711,186 @@ class ImageBrowserApp(BaseImageTab):
             self._stop_folder_playback()
 
     def _sync_folder_selection(self) -> None:
-        items = sorted(
-            self.folder_files_list.selectedItems(), key=self.folder_files_list.row
-        )
-        self.session_manager.collection.set_selection(
-            item.data(Qt.ItemDataRole.UserRole) for item in items
-            if item.data(Qt.ItemDataRole.UserRole + 1) != "dir" and item.data(Qt.ItemDataRole.UserRole)
-        )
+        # Beside checkboxes the checked images are the selection, and the selected row is only looked at.
+        if not self._keeps_selection:
+            items = sorted(
+                self.folder_files_list.selectedItems(), key=self.folder_files_list.row
+            )
+            self.session_manager.collection.set_selection(
+                item.data(Qt.ItemDataRole.UserRole) for item in items
+                if item.data(Qt.ItemDataRole.UserRole + 1) != "dir" and item.data(Qt.ItemDataRole.UserRole)
+            )
         if len(self._folder_sequence_paths()) < 2:
             self._show_selected_frame = False
         count = len(self.session_manager.collection.selected_paths)
-        self.waterfall_button.setVisible(count > 1)
+        # The strip above the tabs counts the images of the figure it is for.
+        self.waterfall_button.setVisible(count > 1 and not self._keeps_selection)
         self.waterfall_button.setText(tr("results.waterfall_selection", count=count))
         self.selection_changed.emit()
 
     def _explore_waterfall(self):
         self._stop_folder_playback()
         self.parent_app.new_waterfall()
+
+    # -- images selected for a Notebook figure ---------------------------------------------------
+
+    def keep_selection(self, keep: bool, members=None) -> None:
+        """Serve a figure that is being given images.
+
+        While ``keep`` is set each image row has a checkbox, and the checked images are the
+        selection, in the order ``_in_folder_order`` gives. Rows keep their folder's order; checked
+        images of other folders are rows above them. The row that is selected is the image looked at,
+        checked or not. ``members`` are the files a figure has: they start checked, and one that
+        is unchecked is to be taken out of it. Nothing is pinned meanwhile: the reference is set
+        aside and comes back afterwards. Without ``keep`` the selection is the selected rows of
+        the folder shown, as it always was.
+        """
+        keys = None if members is None else {file_key(path): place for place, path in enumerate(members)}
+        if keep == self._keeps_selection and keys == self._figure_members:
+            return
+        collection, selected = self.session_manager.collection, None
+        if keep and keys is not None:
+            # The figure's files, then what was checked to be added to it before its files changed.
+            before = self._figure_members if self._keeps_selection else None
+            collection.set_selection([*members, *(
+                path for path in collection.selected_paths
+                if before is not None and file_key(path) not in before and file_key(path) not in keys
+            )])
+        elif not keep:
+            # The images checked for a new Waterfall are the selection of the folder shown again.
+            # After a figure's, and with none checked there, that is the row looked at.
+            selected = [] if self._figure_members is not None else [
+                path for path in collection.selected_paths if path in self._folder_rank
+            ]
+            if not selected and collection.current_reference is not None:
+                selected = [collection.current_reference.path]
+        self._keeps_selection, self._figure_members = keep, keys
+        if keep:
+            self.session_manager.suspend_pin()
+        else:
+            self.session_manager.resume_pin()
+        self.folder_files_list.setSelectionMode(
+            QAbstractItemView.SelectionMode.SingleSelection if keep
+            else QAbstractItemView.SelectionMode.ExtendedSelection
+        )
+        self.folder_files_list.setToolTip("" if keep else tr("image_browser.compare.pin.hint"))
+        self._refresh_folder_browser(force=True, stop_playback=False, selected=selected)
+
+    def _check_by_mouse(self, event) -> bool:
+        """Take the mouse input that is about checkboxes; True when ``event`` was.
+
+        A click on a checkbox, or with Ctrl on a name, checks or unchecks that row. With Shift the
+        folder's rows from the one checked last, else the one looked at, to the clicked one go
+        with it. Moving on with the button held gives the folder's rows that are passed the same
+        state. None of this changes the image looked at, and neither does moving on with a name held.
+        """
+        rows, kind = self.folder_files_list, event.type()
+        if kind == QEvent.Type.MouseMove:
+            if self._check_drag is None:
+                # A name that is held shows its row and no other: the rows the pointer passes are not opened.
+                return bool(event.buttons() & Qt.MouseButton.LeftButton)
+            item = rows.itemAt(event.position().toPoint())
+            if item is not None:
+                path, checked = self._check_drag
+                self._check_rows(self._folder_rows_between(path, item), checked)
+            return True
+        if kind not in (
+            QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick, QEvent.Type.MouseButtonRelease,
+        ) or event.button() != Qt.MouseButton.LeftButton:
+            return False
+        if kind == QEvent.Type.MouseButtonRelease:
+            taken, self._check_drag = self._check_drag is not None, None
+            return taken
+        position = event.position().toPoint()
+        item = rows.itemAt(position)
+        if item is None or item.data(Qt.ItemDataRole.CheckStateRole) is None:
+            return False
+        shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+        if not (
+            shift or event.modifiers() & Qt.KeyboardModifier.ControlModifier
+            or position.x() <= self._checkbox_right(item)
+        ):
+            return False
+        path, checked = item.data(Qt.ItemDataRole.UserRole), item.checkState() != Qt.CheckState.Checked
+        ranged = []
+        if shift:
+            anchor = self._check_anchor
+            if anchor not in self._folder_rank and rows.currentItem() is not None:
+                anchor = rows.currentItem().data(Qt.ItemDataRole.UserRole)
+            ranged = self._folder_rows_between(anchor, item)
+        self._check_rows(ranged or [item], checked)
+        self._check_anchor, self._check_drag = path, (path, checked)
+        return True
+
+    def _folder_rows_between(self, path, item) -> list:
+        """The image rows of the folder shown from the row of ``path`` to ``item``; none unless both are among them."""
+        start, end = self._folder_rank.get(path), self._folder_rank.get(item.data(Qt.ItemDataRole.UserRole))
+        if start is None or end is None:
+            return []
+        first = self._folder_top_count + self._folder_dir_count
+        return [self.folder_files_list.item(first + rank) for rank in range(min(start, end), max(start, end) + 1)]
+
+    def _check_rows(self, items, checked: bool) -> None:
+        """Check or uncheck image rows for the figure; the rows stay where they are.
+
+        A file of another folder has a row only while it is checked.
+        """
+        rows, collection = self.folder_files_list, self.session_manager.collection
+        # A newly checked one is last for now; ``_in_folder_order`` puts it where it belongs.
+        selection = {file_key(path): path for path in collection.selected_paths}
+        state = Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
+        changed = False
+        with QSignalBlocker(rows):
+            for item in items:
+                if item.checkState() == state:
+                    continue
+                changed = True
+                path = item.data(Qt.ItemDataRole.UserRole)
+                if checked:
+                    selection[file_key(path)] = path
+                else:
+                    selection.pop(file_key(path), None)
+                if checked or path in self._folder_rank:
+                    item.setCheckState(state)
+                    continue
+                if item is rows.currentItem():
+                    rows.setCurrentRow(-1, QItemSelectionModel.SelectionFlag.Clear)
+                rows.takeItem(rows.row(item))
+                self._folder_list_image_paths.remove(path)
+                self._folder_top_count -= 1
+                if self._folder_top_count:
+                    rows.item(self._folder_top_count - 1).setData(LAST_RETAINED_ROLE, True)
+        if changed:
+            collection.set_selection(self._in_folder_order(selection.values()))
+            self._on_folder_selection_changed()
+
+    def _is_member(self, path: str) -> bool:
+        """Whether the figure that is being given images has this file."""
+        return bool(self._figure_members) and file_key(path) in self._figure_members
+
+    def _in_folder_order(self, paths) -> list[str]:
+        """The checked images in the order a figure has them once they are added.
+
+        A figure's own files come first, in the figure's order. The new images of one folder stand
+        together, in the folder's order as it is listed, where the first of them was checked: folder
+        after folder as they were gone through. This is done for the folder shown; the others were,
+        when they were shown.
+        """
+        paths = list(paths)
+        ordered = sorted(filter(self._is_member, paths), key=lambda path: self._figure_members[file_key(path)])
+        here = sorted(
+            (path for path in paths if path in self._folder_rank and not self._is_member(path)),
+            key=self._folder_rank.get,
+        )
+        for path in paths:
+            if self._is_member(path):
+                continue
+            if path not in self._folder_rank:
+                ordered.append(path)
+            elif here:
+                ordered.extend(here)
+                here = []
+        return ordered
 
     def show_source_path(self, path: str):
         """Reveal a result's raw source without changing collection membership."""
@@ -2595,6 +2919,9 @@ class ImageBrowserApp(BaseImageTab):
         self._update_browser_controls()
 
     def _folder_sequence_paths(self) -> tuple[str, ...]:
+        if self._keeps_selection:
+            # The images the list has, from the top: a checkbox does not decide what is looked at.
+            return tuple(self._folder_list_image_paths)
         selected = self.session_manager.collection.selected_paths
         return selected if len(selected) > 1 else tuple(self._folder_browser_paths)
 
@@ -2629,7 +2956,8 @@ class ImageBrowserApp(BaseImageTab):
         current = self.session_manager.collection.current_reference
         same_frame = current is not None and current.path == paths[index]
         row = self._folder_row_for_path(paths[index])
-        self._select_folder_browser_row(row)
+        if row >= 0:
+            self._select_folder_browser_row(row)
         if same_frame:
             self._update_display()
 
@@ -2683,7 +3011,18 @@ class ImageBrowserApp(BaseImageTab):
     def hideEvent(self, event) -> None:
         self._stop_folder_playback()
         self._hold_shows_selected = False
+        # The other tabs work on the image that is looked at; back here that image is the one shown,
+        # with a reference pinned too.
+        self._show_selected_frame = True
         super().hideEvent(event)
+
+    def update_plot(self, image_data=None, *, display_name=None):
+        """Draw ``image_data``; asked for the shared image, as when the tab comes back on screen,
+        draw what the Browser's own list says is shown."""
+        if image_data is None and self.session_manager.get_current_image(load_data=False) is not None:
+            self._update_display()
+        else:
+            super().update_plot(image_data, display_name=display_name)
 
     def _load_browser_icon(self, filename: str):
         workspace_root = getattr(self.parent_app, '_workspace_root', Path(__file__).resolve().parents[1])
@@ -2755,9 +3094,11 @@ class ImageBrowserApp(BaseImageTab):
 
         self._navigating_sequence = True
         try:
+            # Beside checkboxes the selected row is the image looked at, and always goes along.
             command = (
                 QItemSelectionModel.SelectionFlag.NoUpdate
-                if preserve_selection or len(self.session_manager.collection.selected_paths) > 1
+                if not self._keeps_selection
+                and (preserve_selection or len(self.session_manager.collection.selected_paths) > 1)
                 else QItemSelectionModel.SelectionFlag.ClearAndSelect
             )
             self.folder_files_list.setCurrentRow(row, command)

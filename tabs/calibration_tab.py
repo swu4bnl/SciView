@@ -765,6 +765,11 @@ class CalibrationApp(BaseImageTab):
     def update_plot_calibration(self):
         """Update plots based on current calibration and image data"""
         if self.image_data is None:
+            # With no image on screen the fields still are the shared calibration, as for a Notebook figure.
+            shared = getattr(self.parent_app, "calibration", None)
+            if shared is not None:
+                self._apply_fields(shared)
+                self.parent_app.publish_shared_calibration(shared, source_tab=self)
             self._refresh_standard_rings()
             return
         
@@ -779,6 +784,16 @@ class CalibrationApp(BaseImageTab):
         # Then, update the 1D plots
         self._update_1d_plots(plot_xlim, plot_ylim, plot_xlim_valid, plot_ylim_valid)
     
+    def _apply_fields(self, calibration) -> None:
+        """Give a calibration the numbers the fields show."""
+        value = self._geometry_value
+        calibration.set_beam_position(value("beam_x"), value("beam_y"))
+        calibration.set_angles(det_orient=value("det_orient"), det_tilt=value("det_tilt"), det_phi=value("det_phi"))
+        calibration.set_distance(value("distance_m"))
+        calibration.set_pixel_size(pixel_size_um=value("pixel_size_um"))
+        calibration.set_wavelength(value("wavelength_A"))
+        calibration.clear_maps()
+
     def _update_1d_plots(self, plot_xlim, plot_ylim, plot_xlim_valid, plot_ylim_valid):
         """Update the 1D analysis plots"""
         # Update calibration if SciAnalysis is available
@@ -797,16 +812,7 @@ class CalibrationApp(BaseImageTab):
             self.image_data.calibration.width = width
             self.image_data.calibration.height = height
 
-            value = self._geometry_value
-            self.image_data.calibration.set_beam_position(value("beam_x"), value("beam_y"))
-            self.image_data.calibration.set_angles(det_orient=value("det_orient"),
-                                        det_tilt=value("det_tilt"),
-                                        det_phi=value("det_phi"))
-            self.image_data.calibration.set_distance(value("distance_m"))
-            self.image_data.calibration.set_pixel_size(pixel_size_um=value("pixel_size_um"))
-            self.image_data.calibration.set_wavelength(value("wavelength_A"))
-
-            self.image_data.calibration.clear_maps()
+            self._apply_fields(self.image_data.calibration)
 
             # Publish updated calibration so other tabs consume the same object.
             if hasattr(self.parent_app, 'publish_shared_calibration'):

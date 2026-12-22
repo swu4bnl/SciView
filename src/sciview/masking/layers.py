@@ -44,6 +44,12 @@ class MaskLayer:
             raise ValueError(f"Unsupported mask layer combine mode: {value!r}; expected {supported}")
         self._combine_mode = cast(LayerCombineMode, value)
 
+    def copy(self) -> "MaskLayer":
+        """A layer of its own with the same pixels, name, visibility, operator and source."""
+        layer = MaskLayer(self.data.copy(), self.name, self.visible, combine_mode=self.combine_mode)
+        layer.source = self.source
+        return layer
+
     def __repr__(self) -> str:
         return f"MaskLayer({self.name!r}, visible={self.visible}, shape={self.data.shape})"
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from copy import copy, deepcopy
 from dataclasses import dataclass, field, replace
 from io import BytesIO, StringIO
@@ -16,7 +16,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 import numpy as np
 
-from sciview.processing.provenance import detector_geometry, processing_provenance
+from sciview.processing.provenance import calibration_from_geometry, detector_geometry, processing_provenance
 from sciview.processing.reduction import (
     ReductionBackend, ReductionRequest, ReductionResult, _load_scianalysis_classes,
 )
@@ -46,7 +46,12 @@ def failure_reason(exc: BaseException, path: str | None = None) -> str:
         )
         name = Path(str(exc.filename)).name if exc.filename else ""
         return f"{name}: {cause}" if name and (path is None or name != Path(path).name) else cause
-    text = " ".join(str(exc).split()) or type(exc).__name__
+    text = str(exc)
+    if path is not None:
+        # A reader's message that names the file it was given: the caller shows that file already.
+        for named in (repr(str(path)), str(path)):
+            text = text.replace(named, "")
+    text = " ".join(text.split()).strip(" :") or type(exc).__name__
     return text if len(text) <= 160 else text[:159].rstrip() + "…"
 
 
@@ -97,37 +102,14 @@ def notebook_waterfall(run: WaterfallRun, state: PlotState, title: str) -> Curve
     return plot
 
 
-def refresh_waterfall(plot: CurveFigure, run: WaterfallRun) -> None:
-    """Replace a figure's scientific content in place, keeping identity and presentation.
-
-    Marks index samples of the previous arrays, so they are cleared. Curve appearance,
-    legend names and visibility belong to a source file: they follow it to its new
-    position and are dropped with it.
-    """
-    if run.cancelled or len(run.curves) != len(run.request.paths):
-        raise ValueError("An incomplete run cannot replace a saved figure.")
-    # Styles are indexed by the previous file order; they are placed below, once the new order is known.
-    updated = notebook_waterfall(
-        run, replace(plot.state, marks=[], selected_index=None, curve_styles={}), plot.title,
-    )
-    position = {source: index for index, source in enumerate(updated.sources)}
-
-    def follow_source(by_index: dict[int, Any]) -> dict[int, Any]:
-        return {
-            position[plot.sources[index]]: value for index, value in by_index.items()
-            if index < len(plot.sources) and plot.sources[index] in position
-        }
-
-    updated.state.hidden_sources = [source for source in plot.state.hidden_sources if source in position]
-    updated.state.curve_styles = follow_source(plot.state.curve_styles)
-    had_curves = any(curve.x is not None for curve in plot.curves)
-    updated.figure = replace(
-        plot.figure if had_curves else updated.figure,
-        legend_names=follow_source(plot.figure.legend_names), show_legend=plot.figure.show_legend,
-    )
-    updated.validate()
-    for name in ("sources", "curves", "provenance", "mask", "cancelled", "runtime_s", "state", "figure"):
-        setattr(plot, name, getattr(updated, name))
+def default_spacing(plot: CurveFigure) -> float:
+    """The vertical step a Waterfall starts with: a tenth of its first curve's intensity span."""
+    first = next((curve.y for curve in plot.curves if curve.y is not None), None)
+    values = first[np.isfinite(first)] if first is not None else np.empty(0)
+    if not values.size:
+        return 1.0
+    low, high = np.percentile(values, [5, 95])
+    return float(max(high - low, abs(high), abs(low)) * 0.1)
 
 
 def notebook_waterfall_run(plot: CurveFigure) -> WaterfallRun:
@@ -228,27 +210,35 @@ def snapshot_waterfall(paths: tuple[str, ...], template: ReductionRequest) -> Wa
     return WaterfallRequest(paths, reduction, shape, provenance)
 
 
-def within_q_limits(result: ReductionResult, q_min: float | None, q_max: float | None) -> ReductionResult:
-    """Keep the samples inside the requested q range.
+def can_add_files(plot: CurveFigure) -> bool:
+    """Whether more files can be calculated the way this figure was: it needs its recorded calibrated average."""
+    provenance = plot.provenance
+    return bool(
+        provenance.get("backend") == "SciAnalysis" and provenance.get("calibration") and provenance.get("shape")
+        and (provenance.get("parameters") or {}).get("operation") in {"circular_average", "sector_average"}
+    )
 
-    SciAnalysis bins the whole unmasked detector and takes no q range, so the limits
-    select which of its bins are reported; the values of the bins that remain are unchanged.
-    """
-    keep = np.ones(result.x.shape, dtype=bool)
-    if q_min is not None:
-        keep &= result.x >= q_min
-    if q_max is not None:
-        keep &= result.x <= q_max
-    if keep.all():
-        return result
-    if not keep.any():
-        raise ValueError("The q limits leave no points of this curve.")
-    metadata = {
-        key: [item for item, kept in zip(value, keep) if kept]
-        if key in ("x_err", "y_err") and isinstance(value, list) and len(value) == keep.size else value
-        for key, value in result.metadata.items()
-    }
-    return replace(result, x=result.x[keep], y=result.y[keep], metadata=metadata)
+
+def recorded_request(plot: CurveFigure, paths: Sequence[str]) -> WaterfallRequest:
+    """What calculates more files exactly as this figure was calculated: its recorded calibration, mask and recipe."""
+    if not can_add_files(plot):
+        raise WaterfallInputError("This figure does not record a calibrated average that more files can follow.")
+    provenance = plot.provenance
+    shape, geometry = tuple(provenance["shape"]), provenance["calibration"]
+    parameters = dict(provenance["parameters"])
+    for axis in ("x", "y"):
+        parameters.setdefault(f"center_{axis}", geometry[f"beam_{axis}"])
+    for name in ("line_start", "line_end"):
+        if parameters.get(name) is not None:
+            parameters[name] = tuple(parameters[name])
+    reduction = ReductionRequest(
+        image=None, **parameters, calibration=calibration_from_geometry(geometry, shape), mask=plot.mask,
+        show_region=False, metadata={
+            key: provenance.get(key)
+            for key in ("calibration_source", "mask_source", "calibration_label", "mask_label", "calibration_start")
+        },
+    )
+    return WaterfallRequest(tuple(paths), reduction, shape, provenance)
 
 
 def load_waterfall_image(path: str) -> np.ndarray:
@@ -293,7 +283,6 @@ def run_waterfall(
                     raise ValueError("Calibrated reduction is unavailable; pixel-coordinate fallback was rejected.")
                 if result.x.shape != result.y.shape or result.x.ndim != 1:
                     raise ValueError("Reduction did not return matching one-dimensional coordinates and intensities.")
-                result = within_q_limits(result, request.reduction.q_min, request.reduction.q_max)
                 if not np.any(np.isfinite(result.x) & np.isfinite(result.y)):
                     raise ValueError("Reduction returned no finite curve points.")
                 curve = WaterfallCurve(index, path, result, runtime_s=perf_counter() - frame_started)
