@@ -3,6 +3,11 @@ setlocal EnableExtensions
 cd /d "%~dp0"
 title SciView Launcher
 
+rem A PowerShell 7 parent passes its module path through cmd.exe. Windows
+rem PowerShell then loads PowerShell 7 modules that it cannot run, and the
+rem Pixi installer fails to unpack its download.
+set "PSModulePath="
+
 set "SCIVIEW_SETUP_ONLY=0"
 set "SCIVIEW_ACCEPT_PIXI_INSTALL=0"
 for %%A in (%*) do (

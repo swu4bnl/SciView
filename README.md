@@ -97,6 +97,12 @@ Run `pixi run test-installation`. This command creates a temporary installation 
 
 The `Installation` GitHub Actions workflow tests setup on Windows, macOS, and Red Hat UBI 8.10.
 
+### Performance benchmarks
+
+[![CodSpeed](https://img.shields.io/endpoint?url=https://codspeed.io/badge.json)](https://app.codspeed.io/swu4bnl/SciView?utm_source=badge)
+
+Run `pixi run bench` to run the benchmarks in [benchmarks/](benchmarks). They measure the reduction, transform, calibration-profile, and mask backends on small synthetic detector images. The `CodSpeed` GitHub Actions workflow runs the same command with [CodSpeed](https://codspeed.io) on every pull request and on `main`, and reports performance changes on the pull request.
+
 ### Source updates
 
 The launcher checks the configured Git upstream. It offers an update only when new commits are available. The launcher does not update branches that have diverged or do not have an upstream.
