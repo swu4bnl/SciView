@@ -157,7 +157,7 @@ class ImageAnnotations(QObject):
             select_tools={tool: lambda tool=tool: self.select_tool(tool) for tool in self.TOOLS},
             finish=self.finish_polygon, cancel=self._leave_drawing,
             undo=self._undo, redo=self._redo,
-            enabled=lambda: self.viewer.source_array is not None,
+            enabled=lambda: self.viewer.image_shape is not None,
         )
 
         self.button.toggled.connect(self._set_drawing)
@@ -188,7 +188,7 @@ class ImageAnnotations(QObject):
         self._tool = tool
         self.tool_actions[tool].setChecked(True)
         self.refresh_theme()
-        if self.viewer.source_array is not None:
+        if self.viewer.image_shape is not None:
             self.show_marks.setChecked(True)
             self.button.setChecked(True)
 
@@ -231,16 +231,16 @@ class ImageAnnotations(QObject):
 
     def refresh_image(self) -> None:
         """Keep marks and unfinished gestures in detector coordinates across frames."""
-        image = self.viewer.source_array
-        if image is not None:
-            height, width = image.shape[:2]
+        shape = self.viewer.image_shape
+        if shape is not None:
+            height, width = shape[:2]
             self.layer.setRect(0, 0, width, height)
         self.viewer.set_overlay_item(
             "browser-annotations", self.layer, group="browser-annotations",
-            visible=image is not None and self.show_marks.isChecked(), ignore_bounds=True,
+            visible=shape is not None and self.show_marks.isChecked(), ignore_bounds=True,
         )
-        self.button.setEnabled(image is not None)
-        if image is None:
+        self.button.setEnabled(shape is not None)
+        if shape is None:
             self.cancel()
             self.button.setChecked(False)
         else:
@@ -305,7 +305,7 @@ class ImageAnnotations(QObject):
     def _can_draw(self, event: ImagePointerEvent) -> bool:
         return (
             self.button.isChecked() and self.show_marks.isChecked()
-            and self.viewer.source_array is not None and event.inside_image
+            and self.viewer.image_shape is not None and event.inside_image
             and math.isfinite(event.x) and math.isfinite(event.y)
         )
 

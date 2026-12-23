@@ -62,6 +62,8 @@ def _spin(key):
         w = QSpinBox(); w.setRange(int(mn), int(mx)); w.setSingleStep(int(step)); w.setValue(int(default))
     else:
         w = QDoubleSpinBox(); w.setRange(mn, mx); w.setDecimals(decimals); w.setSingleStep(step); w.setValue(default)
+    # A typed number counts once it is entered or the field is left, not digit by digit.
+    w.setKeyboardTracking(False)
     return w
 from sciview.profiles.cms_profile import DEFAULT_CALIBRATION, get_calibration_class as _get_calibration_class
 from tabs.base_image_tab import BaseImageTab
@@ -424,6 +426,7 @@ class TransformTab(BaseImageTab):
                     widget.stateChanged.connect(self._on_parameters_changed)
                 elif hasattr(widget, "valueChanged"):
                     widget.valueChanged.connect(self._on_parameters_changed)
+                    widget.editingFinished.connect(self._apply_pending_preview)
 
         self.calibration_source_combo.currentTextChanged.connect(self._on_source_changed)
         self.mask_source_combo.currentTextChanged.connect(self._on_source_changed)
@@ -772,6 +775,7 @@ class TransformTab(BaseImageTab):
         return request
 
     def refresh_preview(self):
+        self._preview_timer.stop()
         request = self._build_request()
         if request is None:
             self._set_current_result(None)
@@ -1107,6 +1111,11 @@ class TransformTab(BaseImageTab):
     def _schedule_preview(self):
         self.result_summary.setText(tr("transform.preview.pending"))
         self._preview_timer.start(self._preview_delay_ms)
+
+    def _apply_pending_preview(self):
+        """Enter or leaving a field runs a waiting preview at once."""
+        if self._preview_timer.isActive():
+            self.refresh_preview()
 
     def update_plot(self, image_data=None, schedule_preview: bool = False):
         display_data = image_data if image_data is not None else self.image_data

@@ -205,6 +205,12 @@ notebook.figure_controls:
 notebook.separation:
   text: "曲线间距"
   context: "Adjust vertical spacing between waterfall curves."
+notebook.separation_less:
+  text: "减小间距"
+  context: "Button that moves waterfall curves closer together; held, it keeps going."
+notebook.separation_more:
+  text: "增大间距"
+  context: "Button that moves waterfall curves further apart; held, it keeps going."
 notebook.palette:
   text: "颜色方案"
   context: "Choose colors for the waterfall curves."

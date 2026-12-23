@@ -20,23 +20,39 @@ def paint_disk(mask: np.ndarray, center: Pixel, radius: int, value: bool) -> Non
     mask[y_min:y_max, x_min:x_max][(yy - row) ** 2 + (xx - col) ** 2 <= radius ** 2] = value
 
 
-def paint_brush_segment(mask: np.ndarray, start: Pixel, end: Pixel, radius: int, value: bool) -> None:
-    """Paint the existing interpolated brush footprint between pointer samples."""
-    steps = max(abs(end[0] - start[0]), abs(end[1] - start[1]))
+def paint_dot(mask: np.ndarray, center: Pixel, width: int, value: bool) -> None:
+    """Paint a clipped round dot that is ``width`` pixels from end to end.
+
+    An odd width is centred on the middle of the ``center`` pixel. An even width has no middle pixel and is centred
+    on that pixel's low corner. A pixel is painted when its centre lies within the circle.
+    """
+    width = max(1, int(width))
+    first_row, first_col = center[0] - width // 2, center[1] - width // 2
+    height, columns = mask.shape
+    y_min, y_max = max(0, first_row), min(height, first_row + width)
+    x_min, x_max = max(0, first_col), min(columns, first_col + width)
+    if y_min >= y_max or x_min >= x_max:
+        return
+    yy, xx = np.ogrid[y_min:y_max, x_min:x_max]
+    # Twice the offset from the middle of the dot, a whole number for odd and even widths alike.
+    dy, dx = 2 * (yy - first_row) - (width - 1), 2 * (xx - first_col) - (width - 1)
+    mask[y_min:y_max, x_min:x_max][dy ** 2 + dx ** 2 <= width ** 2] = value
+
+
+def paint_brush_segment(mask: np.ndarray, start: Pixel, end: Pixel, width: int, value: bool) -> None:
+    """Paint a dot ``width`` pixels across at every pixel step between two pointer samples."""
+    rows, cols = end[0] - start[0], end[1] - start[1]
+    steps = max(abs(rows), abs(cols))
     if steps == 0:
-        paint_disk(mask, end, radius, value)
+        paint_dot(mask, end, width, value)
         return
     for index in range(steps + 1):
-        fraction = index / steps
-        point = (
-            int(start[0] + fraction * (end[0] - start[0])),
-            int(start[1] + fraction * (end[1] - start[1])),
-        )
-        paint_disk(mask, point, radius, value)
+        # Whole-number steps: a rounded fraction could skip a pixel of a long segment.
+        paint_dot(mask, (start[0] + index * rows // steps, start[1] + index * cols // steps), width, value)
 
 
-def paint_line(mask: np.ndarray, start: Pixel, end: Pixel, radius: int, value: bool) -> None:
-    """Paint a disk-expanded Bresenham line, preserving the mask line footprint."""
+def paint_line(mask: np.ndarray, start: Pixel, end: Pixel, width: int, value: bool) -> None:
+    """Paint a dot ``width`` pixels across at every pixel of the Bresenham line between two points."""
     row, col = start
     end_row, end_col = end
     delta_row, delta_col = abs(end_row - row), abs(end_col - col)
@@ -44,7 +60,7 @@ def paint_line(mask: np.ndarray, start: Pixel, end: Pixel, radius: int, value: b
     step_col = 1 if col < end_col else -1
     error = delta_row - delta_col
     while True:
-        paint_disk(mask, (row, col), radius, value)
+        paint_dot(mask, (row, col), width, value)
         if (row, col) == end:
             break
         twice_error = 2 * error

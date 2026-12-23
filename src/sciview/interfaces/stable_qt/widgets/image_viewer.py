@@ -5,6 +5,7 @@ from __future__ import annotations
 from sciview.interfaces.text import tr
 
 import html
+import math
 import random
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -12,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from PyQt6.QtCore import QEvent, QPoint, QPointF, QSize, Qt, pyqtSignal
+from PyQt6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QFontMetrics, QIcon, QPainter, QPixmap
 from PyQt6.QtWidgets import (
     QApplication, QFileDialog, QFrame, QGraphicsItem, QGraphicsPixmapItem, QGridLayout, QHBoxLayout, QLabel,
@@ -97,6 +98,29 @@ class _SplitDivider(pg.InfiniteLine):
         return super().itemChange(change, value)
 
 
+class _ReferenceLayer(pg.ImageItem):
+    """The reference image drawn over the image shown: all of it for a fade, its left columns for a split.
+
+    ``columns`` is None, or how many of its columns are drawn, counted from the left.
+    """
+
+    columns: int | None = None
+
+    def paint(self, painter, *args):
+        if self.columns is None or self.image is None:
+            super().paint(painter, *args)
+            return
+        # The cut is given in image pixels, as the image is drawn: zoom, pan, the size of the
+        # view and the scale of the screen place both alike, so it stays on its column.
+        painter.save()
+        painter.setClipRect(QRectF(0, 0, self.columns, self.image.shape[0]), Qt.ClipOperation.IntersectClip)
+        # This side shows the reference alone: where it has no value to draw, the image under it
+        # is not seen either.
+        painter.fillRect(self.boundingRect(), self.getViewWidget().backgroundBrush())
+        super().paint(painter, *args)
+        painter.restore()
+
+
 class _ColorBar(pg.HistogramLUTItem):
     """The color bar beside the image: its colors, the two limits to drag and the spread of values.
 
@@ -168,8 +192,14 @@ class ImageViewer(QWidget):
         self._pointer_captured = False
         self._updating_histogram = False
         self._title_text: str | None = None
-        self._comparison_reference_item: pg.ImageItem | None = None
+        # Where the pointer is over the view, in the scene; None once it has left.
+        self._cursor_scene_pos: QPointF | None = None
+        self._comparison_reference_item: _ReferenceLayer | None = None
         self._comparison_reference_source: np.ndarray | None = None
+        # The reference's log values with the floor they were made for, kept while it is drawn.
+        self._reference_log: tuple[np.ndarray, float, np.ndarray] | None = None
+        # The two images of a split joined at its cut, once a reader has asked for their values.
+        self._split_composite: np.ndarray | None = None
         self._lut: np.ndarray | None = None
         self._auto_levels_handler: Callable[[], None] | None = None
         self._save_data: Callable[[], None] | None = None
@@ -321,7 +351,28 @@ class ImageViewer(QWidget):
 
     @property
     def source_array(self) -> np.ndarray | None:
-        return self._source_array
+        """The values of the image on view. A split is drawn as two images; here they are one
+        array, the reference's columns left of the cut and the shown image's from it on, joined
+        when a reader asks and kept until the cut moves."""
+        columns = self.split_columns
+        if columns is None:
+            return self._source_array
+        if self._split_composite is None:
+            joined = np.array(self._comparison_reference_source, copy=True)
+            joined[:, columns:] = self._source_array[:, columns:]
+            self._split_composite = joined
+        return self._split_composite
+
+    @property
+    def image_shape(self) -> tuple[int, ...] | None:
+        """The shape of ``source_array``, for a caller that reads no values: it joins no split."""
+        return None if self._source_array is None else self._source_array.shape
+
+    @property
+    def split_columns(self) -> int | None:
+        """How many columns of the reference a split draws, left of the image shown; None with no split."""
+        layer = self._comparison_reference_item
+        return None if layer is None else layer.columns
 
     @property
     def display_array(self) -> np.ndarray | None:
@@ -332,7 +383,11 @@ class ImageViewer(QWidget):
         return self._display_levels
 
     def set_image(self, image: Any, *, preserve_view: bool = True) -> None:
+        # A reference drawn over the last image is most often drawn over this one too, as
+        # frames play against it: its log values stay for that, and go with the next image if not.
+        reference_log = self._reference_log if self._comparison_reference_item is not None else None
         self.clear_comparison_overlay()
+        self._reference_log = reference_log
         array, is_valid, error_msg = validate_and_prepare_image_array(image, use_converter=True)
         if not is_valid:
             self.clear_image(error_msg)
@@ -351,6 +406,7 @@ class ImageViewer(QWidget):
             self.reset_view()
 
     def set_color_image(self, image: Any, *, preserve_view: bool = True) -> None:
+        self.clear_comparison_overlay()
         array = np.asarray(image)
         if array.ndim != 3 or array.shape[2] not in (3, 4):
             self.clear_image(tr('viewer.color_image_must_be_rgb_or'))
@@ -401,7 +457,8 @@ class ImageViewer(QWidget):
         if self._source_array is None or self._source_array.ndim != 2:
             return None
 
-        levels = self.auto_levels_for_array(self._source_array, self._scale)
+        # Of a split, the values on view: both images, each on its side of the cut.
+        levels = self.auto_levels_for_array(self.source_array, self._scale)
         if levels is None:
             return None
         vmin, vmax = levels
@@ -431,14 +488,15 @@ class ImageViewer(QWidget):
         lut = self.colormap_lut(name)
         self._lut = lut
         self._image_item.setLookupTable(lut)
-        if self._comparison_reference_item is not None:
-            self._comparison_reference_item.setLookupTable(lut)
         self._colormap_applied = True
         self._update_palette_info_label(name)
         try:
             self._histogram.gradient.setColorMap(pg.ColorMap(np.linspace(0.0, 1.0, lut.shape[0]), lut))
         except Exception:
             pass
+        if self._comparison_reference_item is not None:
+            # The colors of the image under it, which the color bar has now given that image.
+            self._comparison_reference_item.setLookupTable(self._image_item.lut)
         self._histogram.gradient.showTicks(False)
 
     def set_scale(self, scale: str) -> None:
@@ -501,8 +559,12 @@ class ImageViewer(QWidget):
             vmax += delta
         return vmin, vmax
 
-    def set_comparison_overlay(self, reference: Any, opacity: float) -> None:
-        """Draw the pinned image over the active image with the same color mapping."""
+    def set_comparison_overlay(self, reference: Any, opacity: float = 1.0, *, columns: int | None = None) -> None:
+        """Draw the pinned image over the active image with the same color mapping.
+
+        ``columns`` makes it a split: only that many of the reference's columns are drawn, from
+        the left, and ``source_array`` is the two images joined there.
+        """
         reference_array = np.asarray(reference)
         if reference_array.ndim != 2:
             raise ValueError("Comparison overlay images must be two-dimensional.")
@@ -510,25 +572,48 @@ class ImageViewer(QWidget):
             raise ValueError("Comparison opacity must be between 0 and 1.")
         if self._source_array is None or reference_array.shape != self._source_array.shape:
             raise ValueError("Overlay images must have matching shapes.")
+        if columns is not None and not 0 <= columns <= reference_array.shape[1]:
+            raise ValueError("A split is cut at a column of the image.")
 
         item = self._comparison_reference_item
         if item is None:
-            item = pg.ImageItem(axisOrder="row-major")
+            item = _ReferenceLayer(axisOrder="row-major")
             item.setZValue(2)
             self._plot_item.addItem(item)
             self._comparison_reference_item = item
         self._comparison_reference_source = reference_array
-        item.setLookupTable(self._lut)
+        item.columns = columns
+        self._split_composite = None
+        # The same lookup as the image under it, so a value has one color in both.
+        item.setLookupTable(self._image_item.lut)
         item.setOpacity(float(opacity))
         item.setVisible(True)
         self._refresh_comparison_reference()
 
+    def set_split_columns(self, columns: int) -> None:
+        """Move the cut of the split on view. Both images are drawn already: the view is painted
+        again, and nothing is calculated until a reader asks for the joined values."""
+        layer = self._comparison_reference_item
+        if layer is None or layer.columns is None:
+            raise ValueError("No split is on view.")
+        if not 0 <= columns <= self._source_array.shape[1]:
+            raise ValueError("A split is cut at a column of the image.")
+        if columns == layer.columns:
+            return
+        layer.columns = int(columns)
+        self._split_composite = None
+        layer.update()
+        # The pointer that drags the divider is on a pixel that may have changed sides.
+        self.report_cursor()
+
     def clear_comparison_overlay(self) -> None:
-        """Remove the pinned-image layer, if present."""
+        """Remove the pinned-image layer, if present, and what was kept for it."""
         if self._comparison_reference_item is not None:
             self._plot_item.removeItem(self._comparison_reference_item)
             self._comparison_reference_item = None
         self._comparison_reference_source = None
+        self._reference_log = None
+        self._split_composite = None
 
     def set_comparison_reference_opacity(self, opacity: float) -> None:
         if not 0.0 <= opacity <= 1.0:
@@ -541,14 +626,45 @@ class ImageViewer(QWidget):
         reference = self._comparison_reference_source
         if item is None or reference is None:
             return
-        if self._scale == "log":
-            display, _levels = self._log_display_image(reference, *self._levels)
+        levels = self._display_levels
+        if self._scale == "log" and levels is not None:
+            # Drawn with the limits of the image under it: what a log scale cannot show lies at
+            # their floor in both. The values stay while the reference and the floor do.
+            kept = self._reference_log
+            if kept is None or kept[0] is not reference or kept[1] != levels[0]:
+                display = np.full(reference.shape, levels[0], dtype=float)
+                np.log10(reference, out=display, where=np.isfinite(reference) & (reference > 0))
+                kept = self._reference_log = (reference, levels[0], display)
+            display = kept[2]
         else:
-            display = reference
-        image_kwargs: dict[str, Any] = {"autoLevels": self._display_levels is None}
-        if self._display_levels is not None:
-            image_kwargs["levels"] = self._display_levels
+            self._reference_log = None
+            # In a log scale: the image under it has no value to show, and so no limits to share.
+            display = self._log_display_image(reference, *self._levels)[0] if self._scale == "log" else reference
+        image_kwargs: dict[str, Any] = {"autoLevels": levels is None}
+        if levels is not None:
+            image_kwargs["levels"] = levels
         item.setImage(display, **image_kwargs)
+        self._show_split_histogram()
+
+    def _show_split_histogram(self) -> None:
+        """Show beside a split the spread of the values on view, those of both images.
+
+        pyqtgraph draws the spread of the image shown alone. The same sample of rows and columns
+        is taken here from the two images, each on its side of the cut, and counted by pyqtgraph.
+        """
+        layer = self._comparison_reference_item
+        if layer is None or layer.columns is None or layer.image is None or self._display_array is None:
+            return
+        height, width = self._display_array.shape
+        # pyqtgraph counts about 200 rows and 200 columns of an image.
+        rows, columns = (max(1, int(np.ceil(size / 200))) for size in (height, width))
+        shown_image = self._display_array[::rows, ::columns]
+        sample = np.array(layer.image[::rows, ::columns], dtype=np.result_type(layer.image, shown_image))
+        shown = np.arange(0, width, columns) >= layer.columns
+        sample[:, shown] = shown_image[:, shown]
+        spread = pg.ImageItem(sample, axisOrder="row-major").getHistogram(step=1)
+        if spread[0] is not None:
+            self._histogram.plot.setData(*spread)
 
     def set_auto_levels_handler(self, handler: Callable[[], None] | None) -> None:
         """Let the owning view replace Auto while it shows derived data."""
@@ -735,15 +851,44 @@ class ImageViewer(QWidget):
         x_range, y_range = view_range  # type: ignore[misc]
         self._view_box.setRange(xRange=x_range, yRange=y_range, padding=0.0)
 
-    def get_raw_value_at(self, x: float, y: float) -> object | None:
+    def _pixel_at(self, x: float, y: float) -> tuple[int, int] | None:
+        """The row and column of the image pixel that holds a point of the view; None outside the image."""
         if self._source_array is None or not (np.isfinite(x) and np.isfinite(y)):
             return None
-        row = int(y)
-        column = int(x)
+        # Pixel n spans n to n + 1. Rounded down, so a point just outside the image is in no pixel.
+        row, column = math.floor(y), math.floor(x)
         height, width = self._source_array.shape[:2]
-        if 0 <= column < width and 0 <= row < height:
-            return self._source_array[row, column]
-        return None
+        return (row, column) if 0 <= column < width and 0 <= row < height else None
+
+    def get_raw_value_at(self, x: float, y: float) -> object | None:
+        """The value, as the image holds it, of the pixel drawn at a point of the view.
+
+        In a split it is read from the image on that side of the cut. A fade draws two images at
+        every point: this is the one shown under the reference, and ``get_comparison_values_at``
+        gives both.
+        """
+        pixel = self._pixel_at(x, y)
+        if pixel is None:
+            return None
+        columns = self.split_columns
+        if columns is not None and pixel[1] < columns:
+            return self._comparison_reference_source[pixel]
+        return self._source_array[pixel]
+
+    def get_comparison_values_at(self, x: float, y: float) -> tuple[object | None, object | None] | None:
+        """The values at a point of the two images of a comparison: the reference's, then the shown image's.
+
+        A fade has both on view. A split has one of them there, and the other is None. None when
+        no reference is drawn, or outside the image.
+        """
+        pixel = self._pixel_at(x, y)
+        reference = self._comparison_reference_source
+        if pixel is None or reference is None:
+            return None
+        columns = self.split_columns
+        if columns is None:
+            return reference[pixel], self._source_array[pixel]
+        return (reference[pixel], None) if pixel[1] < columns else (None, self._source_array[pixel])
 
     def set_overlay_item(self, overlay_id: str, item: Any, *, group: str | None = None, visible: bool = True, ignore_bounds: bool = False) -> None:
         self.remove_overlay(overlay_id)
@@ -906,6 +1051,8 @@ class ImageViewer(QWidget):
         line.sigPositionChanged.connect(
             lambda changed_line: on_position_changed(float(changed_line.value()))
         )
+        # A drag only repaints the two images of a split; the spread of their values follows when it ends.
+        line.sigPositionChangeFinished.connect(lambda _line: self._show_split_histogram())
         self.set_overlay_item(
             overlay_id,
             line,
@@ -992,6 +1139,8 @@ class ImageViewer(QWidget):
         if event.type() == QEvent.Type.LayoutRequest and watched is self._toolbar:
             # A tool shown or hidden, or text at another size, changes what the tools and one row need.
             self._arrange_toolbar()
+        if event.type() == QEvent.Type.Leave and watched is self._graphics.viewport():
+            self._cursor_scene_pos = None
         if (
             watched is self._graphics.viewport()
             and event.type() == QEvent.Type.Wheel
@@ -1089,9 +1238,14 @@ class ImageViewer(QWidget):
         )
 
     def _on_scene_mouse_moved(self, scene_pos: QPointF) -> None:
-        if self._source_array is None:
+        self._cursor_scene_pos = scene_pos
+        self.report_cursor()
+
+    def report_cursor(self) -> None:
+        """Say what is under the pointer, as it moves and when what is drawn under it changes."""
+        if self._source_array is None or self._cursor_scene_pos is None:
             return
-        view_pos = self._view_box.mapSceneToView(scene_pos)
+        view_pos = self._view_box.mapSceneToView(self._cursor_scene_pos)
         x = float(view_pos.x())
         y = float(view_pos.y())
         value = self.get_raw_value_at(x, y)

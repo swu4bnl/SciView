@@ -210,6 +210,44 @@ image_browser.status.restored_image:
   context: "Status message after restoring the image selected in the previous session."
   placeholders:
     filename: "Name of the restored image."
+image_browser.status.pixel.reference:
+  text: "Raw Pixel (x={x}, y={y}): Reference = {reference}"
+  context: "Status message under the pointer on the reference's side of a split view."
+  placeholders:
+    x: "Horizontal image pixel coordinate at the cursor."
+    y: "Vertical image pixel coordinate at the cursor."
+    reference: "Raw intensity of the pinned reference image at the pixel."
+image_browser.status.pixel.current:
+  text: "Raw Pixel (x={x}, y={y}): Current = {current}"
+  context: "Status message under the pointer on the current image's side of a split view."
+  placeholders:
+    x: "Horizontal image pixel coordinate at the cursor."
+    y: "Vertical image pixel coordinate at the cursor."
+    current: "Raw intensity of the current image at the pixel."
+image_browser.status.pixel.fade:
+  text: "Raw Pixel (x={x}, y={y}): Reference = {reference}, Current = {current}"
+  context: "Status message under the pointer in a fade, which draws both images at every pixel."
+  placeholders:
+    x: "Horizontal image pixel coordinate at the cursor."
+    y: "Vertical image pixel coordinate at the cursor."
+    reference: "Raw intensity of the pinned reference image at the pixel."
+    current: "Raw intensity of the current image at the pixel."
+image_browser.status.pixel.add:
+  text: "Pixel (x={x}, y={y}): Reference + Current × {percent}% = {value}"
+  context: "Status message under the pointer on the pixel-wise sum, written as the calculation."
+  placeholders:
+    x: "Horizontal image pixel coordinate at the cursor."
+    y: "Vertical image pixel coordinate at the cursor."
+    percent: "Weight of the current image as a percentage."
+    value: "Calculated value at the pixel."
+image_browser.status.pixel.difference:
+  text: "Pixel (x={x}, y={y}): Reference − Current × {percent}% = {value}"
+  context: "Status message under the pointer on the pixel-wise difference, written as the calculation."
+  placeholders:
+    x: "Horizontal image pixel coordinate at the cursor."
+    y: "Vertical image pixel coordinate at the cursor."
+    percent: "Weight of the current image as a percentage."
+    value: "Calculated value at the pixel."
 image_browser.dialog.select_folder.title:
   text: "Select Folder"
   context: "Title of the folder selection dialog."

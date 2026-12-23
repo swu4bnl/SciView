@@ -1,11 +1,12 @@
+import math
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
 import pytest
-from PyQt6.QtCore import QPoint, QPointF, Qt
-from PyQt6.QtGui import QWheelEvent
+from PyQt6.QtCore import QPoint, QPointF, QRectF, Qt
+from PyQt6.QtGui import QImage, QPainter, QPixmap, QWheelEvent
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
     QApplication,
@@ -18,7 +19,7 @@ from PyQt6.QtWidgets import (
 import pyqtgraph as pg
 
 from sciview.interfaces.stable_qt.widgets.image_viewer import ImageViewer
-from sciview.core.image_collection import ComparisonMode
+from sciview.core.image_collection import ComparisonMode, compare_image_arrays
 from sciview.interfaces.text import tr
 from tabs.image_browser_tab import ImageBrowserApp
 
@@ -166,6 +167,221 @@ def test_overlay_lifecycle(viewer):
     viewer.clear_overlays(group="calibration")
     with pytest.raises(KeyError):
         viewer.set_overlay_visible("beam-center", True)
+
+
+def rendered(viewer, ratio=1.0):
+    """The colors of the view as it is painted on a screen of the given scale, pixel by pixel."""
+    QApplication.processEvents()
+    size = viewer._graphics.viewport().size()
+    pixmap = QPixmap(size * ratio)
+    pixmap.setDevicePixelRatio(ratio)
+    painter = QPainter(pixmap)
+    viewer._graphics.render(painter, QRectF(0, 0, size.width(), size.height()))
+    painter.end()
+    image = pixmap.toImage().convertToFormat(QImage.Format.Format_RGBA8888)
+    colors = image.constBits()
+    colors.setsize(image.sizeInBytes())
+    return np.frombuffer(colors, np.uint8).reshape(image.height(), -1, 4)[:, : image.width()].copy()
+
+
+def hover(viewer, x, y):
+    """Move the pointer onto a position of the image, through the view as the mouse does."""
+    viewport = viewer._graphics.viewport()
+
+    def place():
+        return viewport.mapFrom(viewer, viewer.image_to_widget(QPointF(x, y)).toPoint())
+
+    moved_to = None
+    while moved_to != place():  # a view that was just changed is laid out as its events are handled
+        QTest.qWait(15)  # pyqtgraph passes on one move of the pointer in 10 ms
+        moved_to = place()
+        QTest.mouseMove(viewport, moved_to)
+
+
+def joined_split(reference, current, columns):
+    return compare_image_arrays(
+        reference, current, ComparisonMode.SPLIT, split_fraction=columns / reference.shape[1],
+    )
+
+
+def test_split_paints_each_image_on_its_side_and_joins_the_values_only_for_a_reader(viewer, tmp_path, monkeypatch):
+    rng = np.random.default_rng(3)
+    reference = rng.uniform(1.0, 900.0, (37, 53))
+    current = rng.uniform(1.0, 900.0, (37, 53))
+    reference[5, :] = -1.0  # a detector gap
+    reference[20:24, 10:14] = np.nan
+    current[:, 7] = 0.0
+    current[3, 40] = np.nan
+    originals = reference.copy(), current.copy()
+    width = reference.shape[1]
+    viewer.resize(640, 480)
+    viewer.show()
+    viewer.set_colormap("viridis")
+    viewer.set_levels(2.0, 800.0)
+    viewer.set_image(current)
+    rendered(viewer)  # the window is laid out by its first painting
+    made = []
+    set_image = pg.ImageItem.setImage
+    monkeypatch.setattr(pg.ImageItem, "setImage", lambda item, *args, **kwargs: (made.append(item), set_image(item, *args, **kwargs))[1])
+    ratios = (1.0, 1.5, 2.0)
+
+    def on_screen(x):
+        """Where a position across the image, or across the view, falls in the pixels of the view."""
+        if x is None:
+            scene = viewer._plot_item.getViewBox().sceneBoundingRect().bottomRight()
+        else:
+            scene = viewer._image_item.mapToScene(QPointF(x, 0.0))
+        return viewer._graphics.viewportTransform().map(scene).x()
+
+    for scale in ("linear", "log"):
+        viewer.set_scale(scale)
+        # All of the image, then closer and closer: the cut falls anywhere inside a pixel of the
+        # screen, or beside the view.
+        for view in (None, ((3.3, 30.7), (2.2, 20.9)), ((14.13, 33.9), (6.0, 20.0)), ((24.61, 27.4), (10.0, 12.0))):
+            alone = []
+            for image in (reference, current):
+                viewer.set_image(image)
+                if view is None:
+                    viewer.reset_view()
+                else:
+                    viewer.set_view_range(view)
+                rendered(viewer)  # the view takes the shape of its window
+                alone.append([rendered(viewer, ratio) for ratio in ratios])
+            for columns in (0, 1, 26, width - 1, width):
+                joined = joined_split(reference, current, columns)
+                viewer.set_image(joined)
+                beside = [rendered(viewer, ratio) for ratio in ratios]
+
+                # The cut is moved to its place: both images are drawn already, and stay as they are.
+                viewer.set_image(current)
+                viewer.set_comparison_overlay(reference, columns=(columns + 11) % (width + 1))
+                made.clear()
+                viewer.set_split_columns(columns)
+                assert not made and viewer._split_composite is None
+                viewer._show_split_histogram()
+                for ratio, reference_alone, current_alone, expected in zip(ratios, *alone, beside):
+                    # Each side is its image as it is drawn alone, also where the reference has no
+                    # value; the pixel of the screen the cut falls in goes with its middle. Beside
+                    # the image, the color bar counts the values of both sides, as for the joined image.
+                    end = math.ceil(ratio * on_screen(None))
+                    cut = min(max(math.ceil(ratio * on_screen(columns) - 0.5), 0), end)
+                    expected[:, :cut] = reference_alone[:, :cut]
+                    expected[:, cut:end] = current_alone[:, cut:end]
+                    assert np.array_equal(rendered(viewer, ratio), expected), (scale, view, columns, ratio)
+
+                assert viewer.split_columns == columns and viewer.image_shape == joined.shape
+                values = viewer.source_array
+                assert values.dtype == joined.dtype and np.array_equal(values, joined, equal_nan=True)
+                assert viewer.source_array is values  # joined once, until the cut moves
+
+        # A picture of the view holds the split: all of the reference, or none of it. Auto reads
+        # the joined values.
+        for columns in (0, width):
+            viewer.set_image(joined_split(reference, current, columns))
+            viewer.export_rendered_view(tmp_path / "joined.png")
+            viewer.set_image(current)
+            viewer.set_comparison_overlay(reference, columns=columns)
+            viewer.export_rendered_view(tmp_path / "split.png")
+            assert QImage(str(tmp_path / "split.png")) == QImage(str(tmp_path / "joined.png"))
+        viewer.set_split_columns(26)
+        assert viewer.auto_levels() == pytest.approx(
+            ImageViewer.auto_levels_for_array(joined_split(reference, current, 26), scale)
+        )
+        viewer.set_levels(2.0, 800.0)
+
+    # Still in log scale. The reference's log values are kept for the frame that follows, and let
+    # go when none does.
+    log_values = viewer._comparison_reference_item.image
+    viewer.set_image(current + 1.0)
+    viewer.set_comparison_overlay(reference, columns=26)
+    assert np.shares_memory(viewer._comparison_reference_item.image, log_values)
+    viewer.set_image(current)
+    assert viewer.split_columns is None and viewer.source_array is current
+    viewer.set_image(current)
+    assert viewer._reference_log is None
+
+    # Limits a log scale cannot use are taken from the image shown, and the reference is drawn
+    # with them: what it cannot show of the reference lies at their floor.
+    viewer.set_comparison_overlay(reference, columns=26)
+    viewer.set_levels(-2.0, 1000.0)
+    layer = viewer._comparison_reference_item
+    assert viewer.display_levels[0] == pytest.approx(np.log10(current[current > 0].min()))
+    assert tuple(layer.getLevels()) == pytest.approx(viewer.display_levels)
+    assert layer.image[5, 0] == viewer.display_levels[0]
+    viewer.clear_comparison_overlay()
+    assert viewer._reference_log is None and viewer._split_composite is None and viewer.source_array is current
+
+    with pytest.raises(ValueError):
+        viewer.set_comparison_overlay(reference, columns=width + 1)
+    with pytest.raises(ValueError):
+        viewer.set_split_columns(3)
+    for kept, array in zip(originals, (reference, current)):
+        assert np.array_equal(kept, array, equal_nan=True)
+
+
+def test_pointer_reads_the_raw_value_of_the_image_drawn_under_it(viewer):
+    rows, columns = np.mgrid[:6, :8]
+    reference = (1000 + 10 * rows + columns).astype(np.int32)
+    current = -(10.0 * rows + columns) - 0.5
+    current[2, 1] = np.nan
+    originals = reference.copy(), current.copy()
+    viewer.resize(640, 480)
+    viewer.show()
+    viewer.set_levels(-60.0, 1060.0)
+    reports = []
+    viewer.cursor_moved.connect(lambda x, y, value: reports.append(value))
+
+    def read(x, y):
+        reports.clear()
+        hover(viewer, x, y)
+        QApplication.processEvents()
+        return reports[-1]
+
+    viewer.set_image(current)
+    rendered(viewer)  # the window is laid out by its first painting
+    assert read(4.5, 1.5) == current[1, 4]
+    # Just outside the image there is no pixel, on any side.
+    for outside in ((-0.4, 1.5), (4.5, -0.4), (8.2, 1.5), (4.5, 6.2)):
+        assert viewer.get_raw_value_at(*outside) is None and viewer.get_comparison_values_at(*outside) is None
+    assert read(-0.4, 1.5) is None
+
+    # A split: each side reads its own image, as that image holds the value.
+    viewer.set_comparison_overlay(reference, columns=3)
+    assert read(2.5, 1.5) == 1012 and viewer.get_comparison_values_at(2.5, 1.5) == (1012, None)
+    assert read(3.5, 1.5) == -13.5 and viewer.get_comparison_values_at(3.5, 1.5) == (None, -13.5)
+    # The joined array is of the reference's kind of number; the pointer reads the image itself.
+    assert viewer.source_array.dtype == np.int32 and viewer.source_array[1, 3] == -13
+
+    # The cut moves under a resting pointer: the pixel is read again, from the other image.
+    reports.clear()
+    viewer.set_split_columns(5)
+    assert reports == [1013]
+    viewer.set_split_columns(3)
+    assert reports == [1013, -13.5]
+
+    # Zoom and pan, a log scale and a mask drawn over the image change what is seen, not what is read.
+    viewer.set_view_range(((0.7, 5.9), (0.3, 3.1)))
+    viewer.set_levels(1.0, 1060.0)
+    viewer.set_scale("log")
+    viewer.add_mask_overlay("mask", np.ones(current.shape, dtype=bool))
+    rendered(viewer)
+    assert read(2.5, 1.5) == 1012 and read(3.5, 1.5) == -13.5
+    viewer.set_split_columns(0)
+    assert read(1.5, 1.5) == -11.5 and np.isnan(read(1.5, 2.5))
+    viewer.set_split_columns(8)
+    assert reports[-1] == 1021 and read(5.5, 2.5) == 1025
+
+    # A fade draws both images at every pixel: both values are there to read.
+    viewer.set_image(current)
+    viewer.set_comparison_overlay(reference, 0.4)
+    assert read(3.5, 1.5) == -13.5
+    assert viewer.get_comparison_values_at(3.5, 1.5) == (1013, -13.5)
+    fade_reference, fade_current = viewer.get_comparison_values_at(1.5, 2.5)
+    assert fade_reference == 1021 and np.isnan(fade_current)
+    viewer.clear_comparison_overlay()
+    assert viewer.get_comparison_values_at(3.5, 1.5) is None and read(4.5, 1.5) == -14.5
+    for kept, array in zip(originals, (reference, current)):
+        assert np.array_equal(kept, array, equal_nan=True)
 
 
 class DummyParentApp:
@@ -561,6 +777,124 @@ def test_browser_pin_compare_and_export_workflow(qapp, tmp_path, monkeypatch):
             pos=rect.topLeft() + QPointF(10, rect.height() / 2).toPoint(),
         )
         assert tab.session_manager.collection.pinned_path is None
+    finally:
+        tab.close()
+
+
+def test_status_bar_gives_the_values_under_the_pointer_by_what_the_view_draws(qapp, tmp_path, monkeypatch):
+    tab = ImageBrowserApp(DummyParentApp())
+    tab.resize(1000, 700)
+    tab.show()
+    rows, columns = np.mgrid[:6, :8]
+    images = {
+        "a-reference.tif": 1000.0 + 10 * rows + columns,
+        "b-current.tif": -(10.0 * rows + columns) - 0.5,
+        "c-next.tif": 500.0 - (10.0 * rows + columns),
+        "d-other-shape.tif": np.ones((5, 8)),
+    }
+    images["b-current.tif"][2, 3] = np.nan
+    originals = {name: image.copy() for name, image in images.items()}
+    paths = {name: str(tmp_path / name) for name in images}
+    viewer = tab.image_viewer
+
+    def select(name):
+        tab.folder_files_list.setCurrentRow(tab._folder_row_for_path(paths[name]))
+
+    def status(x, y):
+        hover(viewer, x, y)
+        qapp.processEvents()
+        return tab.parent_app.last_status
+
+    def raw(x, y, text):
+        return tr("base_image.raw_pixel_x_int_x_y", int_x=x, int_y=y, value_text=text)
+
+    try:
+        for name, image in images.items():
+            (tmp_path / name).touch()
+            tab.session_manager.add_image(image, paths[name])
+        tab.folder_path_input.setText(str(tmp_path))
+        tab.pattern_input.setText("*.tif*")
+        tab._refresh_folder_browser(force=True)
+        qapp.processEvents()
+        select("a-reference.tif")
+        tab._toggle_selected_pinned_image()
+        select("b-current.tif")
+
+        # At rest the reference is on view, one image: its raw pixel.
+        rendered(viewer)  # the window is laid out by its first painting
+        assert status(2.5, 1.5) == raw(2, 1, "1012.00")
+
+        # Split: the image on that side of the cut, by its role. The cut is at a whole column,
+        # and the divider between two columns leaves each to the side the cut gives it.
+        select_exploration_task(tab, "split")
+        assert status(3.5, 1.5) == tr("image_browser.status.pixel.reference", x=3, y=1, reference="1013.00")
+        assert status(4.5, 1.5) == tr("image_browser.status.pixel.current", x=4, y=1, current="-14.50")
+        assert status(2.5, 1.5) == tr("image_browser.status.pixel.reference", x=2, y=1, reference="1012.00")
+        updates = []
+        update_display = tab._update_display
+        monkeypatch.setattr(tab, "_update_display", lambda: (updates.append(True), update_display())[1])
+        divider = viewer._overlays["comparison-divider"][0]
+        # Dragged under a resting pointer: the status follows, and the images are not drawn again.
+        divider.setValue(2.4)
+        assert viewer.split_columns == 2
+        assert tab.parent_app.last_status == tr("image_browser.status.pixel.current", x=2, y=1, current="-12.50")
+        divider.setValue(2.6)
+        assert viewer.split_columns == 3
+        assert tab.parent_app.last_status == tr("image_browser.status.pixel.reference", x=2, y=1, reference="1012.00")
+        assert not updates
+        assert np.array_equal(
+            viewer.source_array,
+            np.concatenate((images["a-reference.tif"][:, :3], images["b-current.tif"][:, 3:]), axis=1),
+            equal_nan=True,
+        )
+        # Zoom, pan and a log scale change the picture, not the values read.
+        viewer.set_view_range(((1.2, 6.4), (0.4, 3.6)))
+        tab.img_scale_combo.setCurrentIndex(tab.img_scale_combo.findData("log"))
+        assert status(2.5, 1.5) == tr("image_browser.status.pixel.reference", x=2, y=1, reference="1012.00")
+        assert status(3.5, 2.5) == tr("image_browser.status.pixel.current", x=3, y=2, current="nan")
+        # Another file, then another reference, under the resting pointer.
+        select("c-next.tif")
+        assert tab.parent_app.last_status == tr("image_browser.status.pixel.current", x=3, y=2, current="477.00")
+        tab._toggle_selected_pinned_image()
+        select("b-current.tif")
+        assert status(2.5, 1.5) == tr("image_browser.status.pixel.reference", x=2, y=1, reference="488.00")
+        assert status(3.5, 1.5) == tr("image_browser.status.pixel.current", x=3, y=1, current="-13.50")
+        select("a-reference.tif")
+        tab._toggle_selected_pinned_image()
+        select("b-current.tif")
+        tab.img_scale_combo.setCurrentIndex(tab.img_scale_combo.findData("linear"))
+
+        # An image that cannot be compared is shown alone, and the status says why until the pointer moves.
+        select("d-other-shape.tif")
+        assert "matching two-dimensional shapes" in tab.parent_app.last_status
+        assert viewer.split_columns is None and "comparison-divider" not in viewer._overlays
+        assert viewer.source_array is images["d-other-shape.tif"]
+        assert status(2.5, 1.5) == raw(2, 1, "1.00")
+        select("b-current.tif")
+        assert viewer.split_columns == 3 and "comparison-divider" in viewer._overlays
+
+        # Fade: two images are drawn at every pixel and their colors are mixed, so each value is given.
+        select_exploration_task(tab, "opacity")
+        both = tr("image_browser.status.pixel.fade", x=3, y=1, reference="1013.00", current="-13.50")
+        assert status(3.5, 1.5) == both
+        tab.comparison_parameter_slider.setValue(20)
+        assert status(3.5, 1.5) == both
+        assert status(3.5, 2.5) == tr("image_browser.status.pixel.fade", x=3, y=2, reference="1023.00", current="nan")
+
+        # A sum and a difference are calculated values, written as their calculation.
+        select_exploration_task(tab, "add")
+        assert status(3.5, 1.5) == tr("image_browser.status.pixel.add", x=3, y=1, percent="100", value="999.50")
+        tab.comparison_weight_spin.setValue(50)
+        assert status(3.5, 1.5) == tr("image_browser.status.pixel.add", x=3, y=1, percent="50", value="1006.25")
+        select_exploration_task(tab, "difference")
+        tab.comparison_weight_spin.setValue(50)
+        assert status(3.5, 1.5) == tr("image_browser.status.pixel.difference", x=3, y=1, percent="50", value="1019.75")
+        assert viewer.get_comparison_values_at(3.5, 1.5) is None
+
+        select_exploration_task(tab, "browse")
+        assert status(3.5, 1.5) == raw(3, 1, "1013.00")
+        for name, image in images.items():
+            assert np.array_equal(image, originals[name], equal_nan=True)
     finally:
         tab.close()
 

@@ -134,6 +134,7 @@ SPINBOX_CONFIG = {
     # Non-negative |q| magnitude (radial q, or q-phi's q axis).
     "q_min": (0.0,   100.0, 0.0, 0.01, 4),
     "q_max": (0.001, 100.0, 2.0, 0.01, 4),
+    "line_q0": (0.0, 100.0, 0.0, 0.01, 4),  # the ring an I(chi) cut follows
     # Signed axis crop for qx/qz/qr, which straddle zero — used by Q Image
     # and Qr-Qz Image crops.
     "crop_min": (-100.0, 100.0, -2.0, 0.01, 4),
@@ -149,7 +150,6 @@ SPINBOX_CONFIG = {
     "bins_relative": (0.1, 3.0, 1.0, 0.05, 2),  # SciAnalysis's native bins_relative (circular/sector/all 3 transforms)
     # Line-cut params.
     "line_dq":    (0.0001, 100.0, 0.01, 0.001, 4),
-    "line_value": (-10.0,  10.0,  0.0, 0.01,  4),
     # Grazing-incidence angle (GISAXS/GIWAXS), used only by Q Image / Qr-Qz Image —
     # SciAnalysis folds this into its qz/qr calculation (see CalibrationRQconv.calc_from_XY).
     "incident_angle_deg": (-90.0, 90.0, 0.0, 0.01, 3),

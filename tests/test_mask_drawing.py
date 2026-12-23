@@ -1,5 +1,6 @@
 """Pixel footprints and transactional editing in the Qt mask workflow."""
 
+import math
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -7,12 +8,12 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import numpy as np
 import pytest
 from matplotlib.path import Path
-from PyQt6.QtCore import QEvent, QPointF, Qt
+from PyQt6.QtCore import QEvent, QPointF, QRectF, Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
 from sciview.interfaces.stable_qt.tools.mask_drawing_tools import (
-    BrushDrawingTool, MaskDrawingSession, RectangleDrawingTool, WatershedFillTool,
+    BrushDrawingTool, LineDrawingTool, MaskDrawingSession, RectangleDrawingTool, WatershedFillTool,
 )
 from sciview.interfaces.stable_qt.widgets.image_viewer import ImagePointerEvent, ImageViewer
 from sciview.masking.drawing import (
@@ -42,8 +43,8 @@ def test_disk_circle_and_rectangle_preserve_integer_pixel_footprints(value):
     for painter, arguments, footprint in [
         (paint_disk, ((3, 4), 0), (rows == 3) & (cols == 4)),
         (paint_circle, ((3, 4), (3, 4)), (rows == 3) & (cols == 4)),
-        (paint_brush_segment, ((3, 4), (3, 4), 0), (rows == 3) & (cols == 4)),
-        (paint_line, ((3, 4), (3, 4), 0), (rows == 3) & (cols == 4)),
+        (paint_brush_segment, ((3, 4), (3, 4), 1), (rows == 3) & (cols == 4)),
+        (paint_line, ((3, 4), (3, 4), 1), (rows == 3) & (cols == 4)),
         (paint_disk, ((0, 1), 3), rows ** 2 + (cols - 1) ** 2 <= 9),
         (paint_circle, ((3, 4), (5, 6)), (rows - 3) ** 2 + (cols - 4) ** 2 <= 9),
         (paint_rectangle, ((5, 6), (2, 3)), (rows >= 2) & (rows <= 5) & (cols >= 3) & (cols <= 6)),
@@ -56,10 +57,10 @@ def test_disk_circle_and_rectangle_preserve_integer_pixel_footprints(value):
 
 
 @pytest.mark.parametrize("end", [(7, 9), (7, 2), (1, 9), (1, 2), (4, 2)])
-def test_brush_interpolation_keeps_connected_clipped_disks(end):
+def test_brush_interpolation_keeps_connected_clipped_dots(end):
     result = np.zeros((9, 12), dtype=bool)
     start = (4, 2)
-    paint_brush_segment(result, start, end, 2, True)
+    paint_brush_segment(result, start, end, 5, True)
     steps = max(abs(end[0] - start[0]), abs(end[1] - start[1]))
     rows, cols = np.indices(result.shape)
     expected = np.zeros_like(result)
@@ -67,7 +68,7 @@ def test_brush_interpolation_keeps_connected_clipped_disks(end):
         fraction = index / max(1, steps)
         row = int(start[0] + fraction * (end[0] - start[0]))
         col = int(start[1] + fraction * (end[1] - start[1]))
-        expected |= (rows - row) ** 2 + (cols - col) ** 2 <= 4
+        expected |= (rows - row) ** 2 + (cols - col) ** 2 <= 2.5 ** 2
     np.testing.assert_array_equal(result, expected)
 
 
@@ -76,10 +77,10 @@ def test_line_preserves_bresenham_centers_in_both_directions():
     rows, cols = np.indices((6, 8))
     expected = np.zeros(rows.shape, dtype=bool)
     for row, col in centers:
-        expected |= (rows - row) ** 2 + (cols - col) ** 2 <= 1
+        expected |= (rows - row) ** 2 + (cols - col) ** 2 <= 1.5 ** 2
     for start, end in [(centers[0], centers[-1]), (centers[-1], centers[0])]:
         result = np.zeros_like(expected)
-        paint_line(result, start, end, 1, True)
+        paint_line(result, start, end, 3, True)
         np.testing.assert_array_equal(result, expected)
 
 
@@ -244,11 +245,55 @@ def test_mask_brush_keeps_alt_effect_per_segment_and_commits_release_endpoint(vi
     session.handle_motion(pointer(8, 7))
     session.handle_release(pointer(12, 7))
     expected = np.zeros_like(layer.data)
-    paint_brush_segment(expected, (3, 2), (3, 2), 0, True)
-    paint_brush_segment(expected, (3, 2), (3, 8), 0, True)
-    paint_brush_segment(expected, (3, 8), (7, 8), 0, False)
-    paint_brush_segment(expected, (7, 8), (7, 12), 0, False)
+    paint_brush_segment(expected, (3, 2), (3, 2), 1, True)
+    paint_brush_segment(expected, (3, 2), (3, 8), 1, True)
+    paint_brush_segment(expected, (3, 8), (7, 8), 1, False)
+    paint_brush_segment(expected, (7, 8), (7, 12), 1, False)
     np.testing.assert_array_equal(layer.data, expected)
+
+
+STROKES = [
+    ((30.7, 20.2), (30.7, 20.2)),  # a click
+    ((12.7, 20.2), (48.7, 20.2)), ((30.7, 6.2), (30.7, 34.2)),  # along each axis
+    ((12.7, 6.2), (40.7, 34.2)), ((40.7, 6.2), (12.7, 34.2)),  # along each diagonal
+]
+
+
+@pytest.mark.parametrize("size", [1, 2, 3, 5, 10])
+@pytest.mark.parametrize("tool_class", [BrushDrawingTool, LineDrawingTool])
+def test_size_is_the_width_in_pixels_that_brush_and_line_paint_and_preview(viewer, tool_class, size):
+    rows, cols = np.indices((40, 60))
+    for start, end in STROKES:
+        layer = MaskLayer(np.zeros(rows.shape, dtype=bool))
+        session = drawing_session(tool_class(), layer, viewer)
+        session.get_brush_size = lambda: size
+        session.handle_press(pointer(*start))
+        session.handle_motion(pointer(*end))
+        shown = QRectF()
+        for item in session._preview.childItems():
+            # A stroke is drawn with its pen, a dot or a line as a filled outline.
+            filled = item.pen().style() == Qt.PenStyle.NoPen
+            shown |= (item.path() if filled else item.shape()).boundingRect()
+        session.handle_release(pointer(*end))
+
+        # An odd size is centred on the pixel under the pointer, an even one on the pixel corner nearest to it.
+        (x0, y0), (x1, y1) = (
+            [math.floor(value) + 0.5 if size % 2 else math.floor(value + 0.5) for value in point]
+            for point in (start, end)
+        )
+        # A pixel is painted when its centre is within half the size of the line between the two ends.
+        x, y, along_x, along_y = cols + 0.5 - x0, rows + 0.5 - y0, x1 - x0, y1 - y0
+        step = np.clip((x * along_x + y * along_y) / (along_x ** 2 + along_y ** 2 or 1), 0, 1)
+        expected = (x - step * along_x) ** 2 + (y - step * along_y) ** 2 <= (size / 2) ** 2
+        np.testing.assert_array_equal(layer.data, expected, err_msg=f"{start} to {end}")
+        painted_rows, painted_cols = np.nonzero(layer.data)
+        if y0 == y1:
+            assert np.ptp(painted_rows) + 1 == size
+        if x0 == x1:
+            assert np.ptp(painted_cols) + 1 == size
+        assert shown.getCoords() == pytest.approx(
+            (painted_cols.min(), painted_rows.min(), painted_cols.max() + 1, painted_rows.max() + 1), abs=0.01,
+        )
 
 
 def test_release_outside_canvas_commits_last_accepted_point_and_ignores_right_click(viewer):

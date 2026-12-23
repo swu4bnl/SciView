@@ -254,16 +254,8 @@ def _weight_text(weight: float) -> str:
     return text
 
 
-def compare_image_arrays(
-    reference: np.ndarray,
-    current: np.ndarray,
-    mode: ComparisonMode,
-    *,
-    opacity: float = 0.5,
-    current_weight: float = 1.0,
-    split_fraction: float = 0.5,
-) -> np.ndarray:
-    """Combine compatible numeric 2D arrays for image comparison."""
+def comparable_image_arrays(reference: np.ndarray, current: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The two images as arrays, when they can be compared: real numeric 2D arrays of one shape."""
     reference_array = np.asarray(reference)
     current_array = np.asarray(current)
     if (
@@ -279,6 +271,31 @@ def compare_image_arrays(
         or np.issubdtype(current_array.dtype, np.complexfloating)
     ):
         raise ValueError("Images must contain real numeric data.")
+    return reference_array, current_array
+
+
+def split_column(width: int, split_fraction: float) -> int:
+    """The first column a split of images ``width`` wide takes from the current image.
+
+    The columns left of it are the reference's. A view that draws the two images side by side
+    cuts them here, where ``compare_image_arrays`` joins them.
+    """
+    if not np.isfinite(split_fraction) or not 0.0 <= split_fraction <= 1.0:
+        raise ValueError("Split fraction must be between 0 and 1.")
+    return int(round(width * split_fraction))
+
+
+def compare_image_arrays(
+    reference: np.ndarray,
+    current: np.ndarray,
+    mode: ComparisonMode,
+    *,
+    opacity: float = 0.5,
+    current_weight: float = 1.0,
+    split_fraction: float = 0.5,
+) -> np.ndarray:
+    """Combine compatible numeric 2D arrays for image comparison."""
+    reference_array, current_array = comparable_image_arrays(reference, current)
 
     if mode == ComparisonMode.OPACITY:
         if not np.isfinite(opacity) or not 0.0 <= opacity <= 1.0:
@@ -294,9 +311,7 @@ def compare_image_arrays(
         weighted = np.multiply(current_array, current_weight, dtype=np.float64)
         return np.add(reference_array, weighted, out=weighted)
     if mode == ComparisonMode.SPLIT:
-        if not np.isfinite(split_fraction) or not 0.0 <= split_fraction <= 1.0:
-            raise ValueError("Split fraction must be between 0 and 1.")
-        boundary = int(round(reference_array.shape[1] * split_fraction))
+        boundary = split_column(reference_array.shape[1], split_fraction)
         combined = np.array(reference_array, copy=True)
         combined[:, boundary:] = current_array[:, boundary:]
         return combined

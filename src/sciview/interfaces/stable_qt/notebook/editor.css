@@ -76,6 +76,10 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
 .figure-settings-controls .figure-tool > span { width: auto; }
 .figure-settings-controls .figure-tool-range > span { width: 100%; }
 .figure-settings-controls .figure-tool-toggle > span { width: auto; }
+.figure-settings-controls .figure-stepper > span { flex: 1; }
+.figure-stepper .icon-button { display: grid; place-items: center; width: 1.9rem; height: 1.65rem; padding: 0; border: 1px solid var(--border); border-radius: .35rem; background: var(--window); color: var(--text); }
+.figure-stepper .icon-button:hover, .figure-stepper .icon-button:active { background: var(--control_hover); }
+.figure-stepper .ui-icon { width: 1rem; height: 1rem; }
 .figure-settings-controls input[type="range"] { flex: 1; }
 .figure-settings-controls input[type="number"] { width: 5rem; }
 /* A figure from left to right: its legend, the plot, and Figure settings when they are open. A narrow

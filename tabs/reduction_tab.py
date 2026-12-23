@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 import yaml
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
     QButtonGroup,
@@ -79,6 +79,8 @@ def _spin(key):
         w = QSpinBox(); w.setRange(int(mn), int(mx)); w.setSingleStep(int(step)); w.setValue(int(default))
     else:
         w = QDoubleSpinBox(); w.setRange(mn, mx); w.setDecimals(decimals); w.setSingleStep(step); w.setValue(default)
+    # A typed number counts once it is entered or the field is left, not digit by digit.
+    w.setKeyboardTracking(False)
     return w
 
 
@@ -124,6 +126,11 @@ class ReductionTab(BaseImageTab):
         self._custom_mask_label = "None"
         self._building_controls = True
         self._updating_plot_style_controls = False
+        # Held steps of a number field are gathered into one recalculation.
+        self._update_delay_ms = 150
+        self._update_timer = QTimer(self)
+        self._update_timer.setSingleShot(True)
+        self._update_timer.timeout.connect(self.update_plot)
         self._build_ui()
         self._building_controls = False
         self.add_display_hook(self._draw_reduction_overlay, "post")
@@ -360,7 +367,7 @@ class ReductionTab(BaseImageTab):
 
         self.linecut_angle_group = QGroupBox(tr("reduction.parameters.title"))
         linecut_angle_layout = QGridLayout(self.linecut_angle_group)
-        self.linecut_angle_q0_spin = _spin("line_value")
+        self.linecut_angle_q0_spin = _spin("line_q0")
         self._add_grid_field(linecut_angle_layout, 0, 0, tr("reduction.q_center"), self.linecut_angle_q0_spin)
         self.linecut_angle_dq_spin = _spin("line_dq")
         self._add_grid_field(linecut_angle_layout, 0, 1, tr("reduction.q_half_width"), self.linecut_angle_dq_spin)
@@ -429,7 +436,8 @@ class ReductionTab(BaseImageTab):
                 if hasattr(widget, "stateChanged"):
                     widget.stateChanged.connect(self._on_parameters_changed)
                 elif hasattr(widget, "valueChanged"):
-                    widget.valueChanged.connect(self._on_parameters_changed)
+                    widget.valueChanged.connect(self._on_number_changed)
+                    widget.editingFinished.connect(self._apply_pending_update)
 
         self.auto_update_check.stateChanged.connect(self._on_parameters_changed)
         for spin in (
@@ -716,6 +724,18 @@ class ReductionTab(BaseImageTab):
             return
         self._settings_changed()
         self.update_plot()
+
+    def _on_number_changed(self, *args):
+        """The recipe follows a number at once; the image and the preview wait until held steps end."""
+        if self._building_controls:
+            return
+        self._settings_changed()
+        self._update_timer.start(self._update_delay_ms)
+
+    def _apply_pending_update(self):
+        """Enter or leaving a field applies a waiting change at once."""
+        if self._update_timer.isActive():
+            self.update_plot()
 
     def _settings_changed(self):
         if hasattr(self.parent_app, "notify_processing_settings_changed"):
@@ -1410,6 +1430,7 @@ class ReductionTab(BaseImageTab):
         return (rr <= float(radius)) & in_angle
 
     def update_plot(self, image_data=None):
+        self._update_timer.stop()
         display_data = image_data if image_data is not None else self.image_data
         if display_data is None and hasattr(self.parent_app, "image_data"):
             display_data = self.parent_app.image_data

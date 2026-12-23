@@ -24,6 +24,7 @@ from sciview.interfaces.stable_qt.widgets import figure_edit, notebook_editor
 from sciview.interfaces.text import tr
 from sciview.masking.layers import MaskLayer
 from sciview.processing.plot_rendering import figure_preview_png
+from sciview.processing.waterfall import default_spacing
 from test_figure_edit import same_curve, shell, start, wait_until  # noqa: F401 - the fixtures start the application
 
 
@@ -427,6 +428,62 @@ def test_a_choice_for_all_curves_is_every_curves_and_undo_brings_their_own_back(
         wait_until(lambda: shell.figure() is earlier)
     assert shell.figure().state.curve_styles[1].line_width == 5 and shell.figure().state.curve_styles[2].color == "#00ff00"
     assert first.state.curve_styles == {}
+
+
+def test_separation_follows_a_held_button_and_a_whole_press_is_one_step_of_undo(shell):
+    legend = Legend(shell)
+    shell.window.new_waterfall()
+    first = shell.calculate()
+    step = default_spacing(first) / 10
+
+    def versions():
+        return len(shell.document.versions(first.id))
+
+    def button(which):
+        return f"{PANEL}.querySelector('[data-spacing-step=\"{which}\"]')"
+
+    def press(which):
+        return f"fire({button(which)}, 'pointerdown'); fire({button(which)}, 'pointerup')"
+
+    top_curve = "return card.querySelector('svg g[data-curve-index=\"2\"] path').getAttribute('d');"
+    legend.run("card.querySelector('[data-plot-action=\"settings\"]').click(); return true;")
+    wait_until(lambda: legend.run(f"return Boolean({button('more')});"))
+
+    # A press and release is one step of the figure's own size, and one version.
+    pressed = legend.change(press("more"))
+    assert pressed.state.spacing == pytest.approx(first.state.spacing + step) and versions() == 2
+
+    # Held, the plot follows at once while the document stays as it is.
+    drawn = legend.run(top_curve)
+    legend.run(f"fire({button('more')}, 'pointerdown'); return true;")
+    assert legend.run(top_curve) != drawn
+    QTest.qWait(1200)
+    assert legend.run(top_curve) != drawn and shell.figure() is pressed and versions() == 2
+    # Letting go is one change, of more steps than an even pace would have made in that time.
+    held = legend.change(f"fire({button('more')}, 'pointerup')")
+    steps = (held.state.spacing - pressed.state.spacing) / step
+    assert steps == pytest.approx(round(steps)) and round(steps) >= 6 and versions() == 3
+
+    # Undo takes back the whole hold, then the single press.
+    for earlier in (pressed, first):
+        shell.undo()
+        wait_until(lambda: shell.figure() is earlier)
+
+    # A held key repeats by itself and is one change as well; separation ends at zero.
+    kept = versions()
+    flat = legend.change(
+        f"for (let repeat = 0; repeat < 40; repeat += 1) fire({button('less')}, 'keydown', {{key: ' '}});"
+        f" fire({button('less')}, 'keyup', {{key: ' '}})"
+    )
+    assert flat.state.spacing == 0 and versions() == kept + 1
+    # At zero there is nothing less to make a change of.
+    legend.run(press("less") + "; return true;")
+    QTest.qWait(300)
+    assert shell.figure() is flat
+    # Two quick presses are two steps, the second from where the first left the plot.
+    legend.run(press("more") + "; " + press("more") + "; return true;")
+    wait_until(lambda: shell.figure().state.spacing == pytest.approx(2 * step))
+    assert versions() == kept + 3
 
 
 def test_a_figures_files_are_changed_from_image_browser_with_the_analysis_it_records(shell, tmp_path, monkeypatch):

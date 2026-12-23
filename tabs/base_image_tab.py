@@ -32,6 +32,7 @@ from sciview.settings.app_settings import DEFAULT_DISPLAY_SETTINGS, MASK_BASE_DI
 from sciview.interfaces.stable_qt.utils.image_utils import validate_and_prepare_image_array, get_image_info
 from sciview.interfaces.stable_qt.widgets.colormap_items import show_colormap_previews
 from sciview.interfaces.stable_qt.widgets.image_viewer import ImageViewer
+from sciview.interfaces.stable_qt.widgets.wheel_focus import leave_wheel_to_scrolling
 from sciview.settings.viewer_config import SUPPORTED_IMAGE_COLORMAPS, SUPPORTED_IMAGE_SCALES
 
 # Get constants
@@ -96,6 +97,7 @@ class BaseImageTab(QWidget):
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         scroll.setMinimumHeight(AppStyle.LAYOUT.get('control_panel_min_height', 96))
         scroll.setWidget(panel)
+        leave_wheel_to_scrolling(panel)
         return scroll
 
     def _sanitize_log_limits(self, img_array, vmin, vmax):
@@ -388,7 +390,7 @@ class BaseImageTab(QWidget):
 
     def _apply_display_settings_to_viewer(self) -> None:
         """Apply contrast and colormap to the existing viewer image without reloading it."""
-        if not hasattr(self, 'image_viewer') or self.image_viewer.source_array is None:
+        if not hasattr(self, 'image_viewer') or self.image_viewer.image_shape is None:
             return
         display_vals = self.get_display_values()
         self.image_viewer.set_colormap(display_vals['cmap'])
@@ -530,8 +532,8 @@ class BaseImageTab(QWidget):
 
     def _draw_shared_image_overlays(self, viewer):
         viewer.clear_overlays(group='shared-image-overlays')
-        image = viewer.source_array
-        if image is None:
+        shape = viewer.image_shape
+        if shape is None:
             return
 
         if self.image_viewer.beam_center_overlay_button.isChecked():
@@ -543,7 +545,7 @@ class BaseImageTab(QWidget):
 
         if self.image_viewer.mask_overlay_button.isChecked():
             from sciview.masking.io import coerce_mask_to_bool
-            mask = coerce_mask_to_bool(self._overlay_mask(), image.shape)
+            mask = coerce_mask_to_bool(self._overlay_mask(), shape)
             if mask is not None:
                 viewer.add_mask_overlay(
                     'shared-mask',
@@ -828,11 +830,17 @@ class BaseImageTab(QWidget):
         """Handle cursor movement over the PyQtGraph image viewer."""
         if value is None:
             return
+        self.parent_app.show_status(
+            tr('base_image.raw_pixel_x_int_x_y', int_x=int(x), int_y=int(y), value_text=self._pixel_value_text(value))
+        )
+
+    @staticmethod
+    def _pixel_value_text(value) -> str:
+        """A pixel's value as the status bar writes it."""
         try:
-            value_text = f"{float(value):.2f}"
+            return f"{float(value):.2f}"
         except (TypeError, ValueError):
-            value_text = str(value)
-        self.parent_app.show_status(tr('base_image.raw_pixel_x_int_x_y', int_x=int(x), int_y=int(y), value_text=value_text))
+            return str(value)
 
     def create_filename_label(self, parent_layout=None):
         """Create a standardized filename display label"""

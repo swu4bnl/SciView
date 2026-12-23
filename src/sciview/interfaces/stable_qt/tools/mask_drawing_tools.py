@@ -29,6 +29,9 @@ logger = logging.getLogger(__name__)
 class DrawingTool:
     """Gesture state; pixel painting is delegated to the neutral masking backend."""
 
+    #: Brush, Eraser and Line paint a stroke that is ``brush_size`` pixels across.
+    paints_stroke = False
+
     def __init__(self, name: str):
         self.name = name
         self.brush_size = int(MASK_DRAWING_DEFAULTS["brush_size"])
@@ -39,9 +42,14 @@ class DrawingTool:
     def kind(self) -> str:
         return self.name.lower().replace(" ", "_")
 
-    @staticmethod
-    def qt_point(point: Pixel) -> QPointF:
-        return QPointF(point[1] + 0.5, point[0] + 0.5)
+    @property
+    def on_corner(self) -> bool:
+        """An even stroke width has no middle pixel, so the stroke is centred on a pixel corner."""
+        return self.paints_stroke and self.brush_size % 2 == 0
+
+    def qt_point(self, point: Pixel) -> QPointF:
+        middle = 0.0 if self.on_corner else 0.5
+        return QPointF(point[1] + middle, point[0] + middle)
 
     @staticmethod
     def pixel(point: QPointF) -> Pixel:
@@ -67,11 +75,15 @@ class DrawingTool:
 
 
 class BrushDrawingTool(DrawingTool):
+    paints_stroke = True
+
     def __init__(self):
         super().__init__("Brush")
 
 
 class LineDrawingTool(DrawingTool):
+    paints_stroke = True
+
     def __init__(self):
         super().__init__("Line")
 
@@ -106,7 +118,7 @@ class WatershedFillTool(DrawingTool):
 @dataclass(frozen=True)
 class _BrushSample:
     point: Pixel
-    radius: int
+    width: int
     value: bool
 
 
@@ -150,10 +162,6 @@ class MaskDrawingSession:
         self._stroke_gesture = DrawingGesture()
         self._stroke_style: tuple[int, bool] | None = None
 
-    @staticmethod
-    def _qt_point(point: Pixel) -> QPointF:
-        return DrawingTool.qt_point(point)
-
     def _sync_tool(self, tool: DrawingTool) -> None:
         tool.brush_size = max(1, self.get_brush_size())
         tool.draw_value = self.get_draw_value()
@@ -196,10 +204,10 @@ class MaskDrawingSession:
         layer = self.get_active_layer()
         if layer is None or not layer.visible:
             return
+        self._sync_tool(tool)
         point = self._event_point(event, tool, layer.data.shape)
         if point is None:
             return
-        self._sync_tool(tool)
         if not isinstance(tool, PolygonDrawingTool) or not tool.vertices:
             self.cancel_current_edit()
             self._begin_edit(layer, tool)
@@ -220,11 +228,11 @@ class MaskDrawingSession:
         if target is None:
             self.cancel_current_edit()
             return
+        self._sync_tool(tool)
         point = self._event_point(event, tool, target[1].data.shape)
         if point is None:
             return
-        self._sync_tool(tool)
-        tool.gesture.move(self._qt_point(point))
+        tool.gesture.move(tool.qt_point(point))
         if isinstance(tool, BrushDrawingTool):
             self._append_brush_sample(point, tool)
         else:
@@ -238,12 +246,12 @@ class MaskDrawingSession:
         if target is None or not self.is_enabled():
             self.cancel_current_edit()
             return
+        self._sync_tool(tool)
         point = self._event_point(event, tool, target[1].data.shape) or tool.last_draw_point
         if point is None:
             self.cancel_current_edit()
             return
-        self._sync_tool(tool)
-        if not tool.gesture.release(self._qt_point(point), pixel_mask=True):
+        if not tool.gesture.release(tool.qt_point(point), pixel_mask=True):
             self.cancel_current_edit()
             return
         if isinstance(tool, BrushDrawingTool):
@@ -261,43 +269,45 @@ class MaskDrawingSession:
         point = self._event_point(event, tool, target[1].data.shape)
         if point is None:
             return False
-        if tool.gesture.finish_polygon(self._qt_point(point)):
+        if tool.gesture.finish_polygon(tool.qt_point(point)):
             return self.finish_polygon()
         return False
 
     def _append_brush_sample(self, point: Pixel, tool: DrawingTool) -> None:
-        radius = 0 if tool.brush_size == 1 else tool.brush_size
-        sample = _BrushSample(point, radius, tool.draw_value)
+        sample = _BrushSample(point, tool.brush_size, tool.draw_value)
         if self._samples and sample == self._samples[-1]:
             return
         previous = self._samples[-1].point if self._samples else point
         self._samples.append(sample)
-        style = (sample.radius, sample.value)
+        style = (sample.width, sample.value)
         if self._stroke_item is None or style != self._stroke_style:
-            self._stroke_gesture.press("brush", self._qt_point(previous))
+            self._stroke_gesture.press("brush", tool.qt_point(previous))
             self._stroke_item = QGraphicsPathItem(self._preview)
             self._stroke_item.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
-            pen = pg.mkPen(self._preview_color(sample.value), width=max(1, sample.radius * 2), cosmetic=False)
+            pen = pg.mkPen(self._preview_color(sample.value), width=sample.width, cosmetic=False)
             pen.setCapStyle(Qt.PenCapStyle.RoundCap)
             pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
             self._stroke_item.setPen(pen)
             self._stroke_style = style
-        self._stroke_gesture.move(self._qt_point(point))
+        self._stroke_gesture.move(tool.qt_point(point))
         if previous == point:
             dot = QGraphicsPathItem(self._preview)
-            dot.setPath(self._stroke_gesture.path(max(1, sample.radius * 2), filled=True, pixel_mask=True))
+            dot.setPath(self._stroke_gesture.path(sample.width, filled=True, pixel_mask=True))
             dot.setPen(pg.mkPen(None))
             dot.setBrush(pg.mkBrush(self._preview_color(sample.value)))
             dot.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
         if len(self._stroke_gesture.points) > 1:
-            self._stroke_item.setPath(self._stroke_gesture.path(max(1, sample.radius * 2)))
+            self._stroke_item.setPath(self._stroke_gesture.path(sample.width))
 
     @staticmethod
     def _preview_color(value: bool) -> str:
         return VIEWER_COLORS.mask_preview if value else VIEWER_COLORS.default_point
 
     def _show_shape(self, tool: DrawingTool) -> None:
-        width = 1 if tool.brush_size == 1 else tool.brush_size * 2
+        if isinstance(tool, LineDrawingTool):
+            width = tool.brush_size
+        else:
+            width = 1 if tool.brush_size == 1 else tool.brush_size * 2
         path = tool.gesture.path(width, filled=True, pixel_mask=True)
         if self._shape_item is None:
             self._shape_item = QGraphicsPathItem(self._preview)
@@ -329,7 +339,7 @@ class MaskDrawingSession:
             if isinstance(tool, BrushDrawingTool):
                 previous = self._samples[0].point
                 for sample in self._samples:
-                    paint_brush_segment(after, previous, sample.point, sample.radius, sample.value)
+                    paint_brush_segment(after, previous, sample.point, sample.width, sample.value)
                     previous = sample.point
             elif isinstance(tool, PolygonDrawingTool):
                 paint_polygon(after, tool.vertices, tool.draw_value)
@@ -340,8 +350,7 @@ class MaskDrawingSession:
                 elif isinstance(tool, CircleDrawingTool):
                     paint_circle(after, start, point, tool.draw_value)
                 elif isinstance(tool, LineDrawingTool):
-                    radius = 0 if tool.brush_size == 1 else tool.brush_size
-                    paint_line(after, start, point, radius, tool.draw_value)
+                    paint_line(after, start, point, tool.brush_size, tool.draw_value)
                 elif isinstance(tool, WatershedFillTool):
                     image, valid, error = validate_and_prepare_image_array(self.get_image_data())
                     if not valid:
@@ -384,4 +393,7 @@ class MaskDrawingSession:
         if isinstance(tool, WatershedFillTool) and not event.inside_image:
             return None
         height, width = shape
+        if tool.on_corner:
+            # The corner nearest the pointer; the far edge of the image is a corner too.
+            return max(0, min(height, math.floor(event.y + 0.5))), max(0, min(width, math.floor(event.x + 0.5)))
         return max(0, min(height - 1, int(event.y))), max(0, min(width - 1, int(event.x)))

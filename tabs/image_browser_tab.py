@@ -41,7 +41,9 @@ from sciview.core.image_collection import (
     ComparisonMode,
     ImageCollection,
     ImageReference,
+    comparable_image_arrays,
     compare_image_arrays,
+    split_column,
 )
 from sciview.settings.viewer_config import DIVERGING_IMAGE_COLORMAPS
 
@@ -1784,13 +1786,88 @@ class ImageBrowserApp(BaseImageTab):
         )
         self._update_comparison_controls()
 
+    def _on_viewer_cursor_moved(self, x, y, value):
+        """Say what the pixel under the pointer holds in the view as it is drawn.
+
+        A split and a fade draw two images, and no one raw value is the color of a fade: the status
+        gives the raw value of each image on view at the pixel, by its role. A sum or a difference
+        is calculated, and is written as its calculation rather than as a raw pixel.
+        """
+        if value is None:
+            return
+        where = {"x": int(x), "y": int(y)}
+        samples = self.image_viewer.get_comparison_values_at(x, y)
+        mode = self._comparison_display_mode
+        if samples is not None:
+            reference, current = (
+                None if sample is None else self._pixel_value_text(sample) for sample in samples
+            )
+            if current is None:
+                message = tr("image_browser.status.pixel.reference", reference=reference, **where)
+            elif reference is None:
+                message = tr("image_browser.status.pixel.current", current=current, **where)
+            else:
+                message = tr("image_browser.status.pixel.fade", reference=reference, current=current, **where)
+        elif mode in (ComparisonMode.ADD, ComparisonMode.DIFFERENCE):
+            message = tr(
+                f"image_browser.status.pixel.{mode}",
+                percent=self._percent_text(self._comparison_b_percentage(mode)),
+                value=self._pixel_value_text(value),
+                **where,
+            )
+        else:
+            super()._on_viewer_cursor_moved(x, y, value)
+            return
+        self.parent_app.show_status(message)
+
     def _on_split_divider_changed(self, x: float) -> None:
         reference = self.session_manager.get_pinned_image()
         if reference is None or reference["data"].shape[1] == 0:
             return
-        fraction = min(max(x / reference["data"].shape[1], 0.0), 1.0)
-        self.session_manager.collection.set_split_fraction(fraction)
+        width = reference["data"].shape[1]
+        collection = self.session_manager.collection
+        collection.set_split_fraction(min(max(x / width, 0.0), 1.0))
+        current = collection.current_reference
+        if (
+            self.image_viewer.split_columns is not None
+            and self.image_viewer.isEnabled()
+            and current is not None
+            and current.path == self._displayed_frame_path
+        ):
+            # The two images are drawn already, side by side: only the cut between them moves.
+            # An image that playback stopped on and could not compare is not drawn, and is shown first.
+            self.image_viewer.set_split_columns(split_column(width, collection.split_fraction))
+            self._place_split_divider(width)
+            return
         self._update_display()
+
+    def _place_split_divider(self, width: int) -> None:
+        """Place the divider of a split of images ``width`` wide, with the file list's pin and eye.
+
+        The divider item is kept alive so an active mouse drag continues. The pin and the eye flank
+        it, each on its image's side and no larger than in the list; the title names the files.
+        """
+        divider_x = width * self.session_manager.collection.split_fraction
+        self.image_viewer.set_vertical_divider(
+            "comparison-divider",
+            divider_x,
+            self._on_split_divider_changed,
+            group="image-comparison",
+        )
+        for overlay_id, icon, marker_id, anchor in (
+            ("comparison-reference", self._reference_icon, "image_browser.compare.reference_marker", (1.0, 0.0)),
+            ("comparison-current", self._displayed_icon, "image_browser.compare.current_marker", (0.0, 0.0)),
+        ):
+            self.image_viewer.set_icon_overlay(
+                overlay_id,
+                divider_x,
+                0.0,
+                icon,
+                self.folder_files_list.iconSize(),
+                tr(marker_id),
+                group="image-comparison",
+                anchor=anchor,
+            )
 
     # Loading Methods
     def _load_from_folder(self):
@@ -1916,12 +1993,16 @@ class ImageBrowserApp(BaseImageTab):
             pinned_image is not None
             and (pinned_image["path"] != current_image["path"] or mode != ComparisonMode.FLICKER)
         )
+        # False once the status bar says why these two images are not compared.
+        compared = True
         if comparison_available:
             try:
                 if mode != ComparisonMode.FLICKER:
                     self._validate_comparison_metadata(pinned_image, current_image)
             except ValueError as error:
+                # The reference drawn over the last image goes, and with it the divider of a split.
                 self.image_viewer.clear_comparison_overlay()
+                self.image_viewer.clear_overlays(group="image-comparison")
                 self.parent_app.show_status(
                     tr("image_browser.compare.incompatible", error=str(error))
                 )
@@ -1930,6 +2011,7 @@ class ImageBrowserApp(BaseImageTab):
                     self._offer_calculated_save(False)
                     return
                 comparison_available = False
+                compared = False
 
         if not comparison_available:
             self._offer_calculated_save(False)
@@ -1953,12 +2035,9 @@ class ImageBrowserApp(BaseImageTab):
                     else:
                         title = current_title
                 elif mode == ComparisonMode.SPLIT:
-                    displayed_data = compare_image_arrays(
-                        pinned_image["data"],
-                        image_data,
-                        mode,
-                        split_fraction=self.session_manager.collection.split_fraction,
-                    )
+                    # The viewer draws the two images side by side, the reference over this one
+                    # left of the divider. They are checked as images are before they are joined.
+                    comparable_image_arrays(pinned_image["data"], image_data)
                     title = tr(
                         "image_browser.compare.split_title",
                         reference=pinned_image["filename"],
@@ -2017,6 +2096,7 @@ class ImageBrowserApp(BaseImageTab):
                     return
                 title = current_title
                 comparison_available = False
+                compared = False
 
         display_mode = (
             mode
@@ -2038,6 +2118,10 @@ class ImageBrowserApp(BaseImageTab):
         self._comparison_auto_pending = False
         self._set_comparison_display_mode(display_mode)
 
+        split = comparison_available and mode == ComparisonMode.SPLIT
+        if not (split or display_mode == ComparisonMode.OPACITY):
+            # No reference is drawn over this view: the viewer lets go of the one it drew.
+            self.image_viewer.clear_comparison_overlay()
         self._updating_comparison_display = display_mode is not None
         try:
             self.update_plot(displayed_data)
@@ -2046,35 +2130,18 @@ class ImageBrowserApp(BaseImageTab):
                     pinned_image["data"],
                     1.0 - self.session_manager.collection.opacity,
                 )
+            elif split:
+                self.image_viewer.set_comparison_overlay(
+                    pinned_image["data"],
+                    columns=split_column(image_data.shape[1], self.session_manager.collection.split_fraction),
+                )
         finally:
             self._updating_comparison_display = False
 
-        if not (comparison_available and mode == ComparisonMode.SPLIT):
-            self.image_viewer.clear_overlays(group="image-comparison")
+        if split:
+            self._place_split_divider(image_data.shape[1])
         else:
-            # Keep the divider item alive so an active mouse drag continues. The file list's pin and
-            # eye flank it, each on its image's side and no larger than in the list; the title names the files.
-            divider_x = image_data.shape[1] * self.session_manager.collection.split_fraction
-            self.image_viewer.set_vertical_divider(
-                "comparison-divider",
-                divider_x,
-                self._on_split_divider_changed,
-                group="image-comparison",
-            )
-            for overlay_id, icon, marker_id, anchor in (
-                ("comparison-reference", self._reference_icon, "image_browser.compare.reference_marker", (1.0, 0.0)),
-                ("comparison-current", self._displayed_icon, "image_browser.compare.current_marker", (0.0, 0.0)),
-            ):
-                self.image_viewer.set_icon_overlay(
-                    overlay_id,
-                    divider_x,
-                    0.0,
-                    icon,
-                    self.folder_files_list.iconSize(),
-                    tr(marker_id),
-                    group="image-comparison",
-                    anchor=anchor,
-                )
+            self.image_viewer.clear_overlays(group="image-comparison")
 
         self.image_viewer.set_title(title)
         displayed_path = (
@@ -2091,6 +2158,9 @@ class ImageBrowserApp(BaseImageTab):
                 source=source,
             )
         )
+        if compared:
+            # A pointer resting on the image is over other values now.
+            self.image_viewer.report_cursor()
 
     def _mark_displayed_frame(self, path: str | None) -> None:
         previous_path = self._displayed_frame_path

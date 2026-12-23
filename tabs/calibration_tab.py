@@ -45,6 +45,8 @@ from sciview.calibration.io import build_calibration_payload, write_calibration_
 
 # Get constants
 HC_E = PHYSICAL_CONSTANTS['hc_over_e_eV_A']
+# The beam may meet the detector plane far off the sensor; the fields only need some finite range.
+BEAM_CENTER_LIMIT_PX = 1.0e6
 
 
 class CalibrationApp(BaseImageTab):
@@ -73,6 +75,8 @@ class CalibrationApp(BaseImageTab):
         self._last_profile_signature = None
         self._calibration_update_delay_ms = 150
         self._applying_ring_center = False
+        # Numbers the fields show rounded: a shown calibration's, and the wavelength a typed energy stands for.
+        self._shown_geometry = {}
         self._calibration_update_timer = QTimer(self)
         self._calibration_update_timer.setSingleShot(True)
         self._calibration_update_timer.timeout.connect(self.calibrate_and_update_status)
@@ -210,8 +214,8 @@ class CalibrationApp(BaseImageTab):
         params_form = QFormLayout()
         self.configure_adaptive_form_layout(params_form)
         calibration_params = [
-            ("spin_x", (tr("calibration.beam_center_x"), -1024, 4096, DEFAULT_CALIBRATION['beam_center_x'], 1)),
-            ("spin_y", (tr("calibration.beam_center_y"), -1024, 4096, DEFAULT_CALIBRATION['beam_center_y'], 1)),
+            ("spin_x", (tr("calibration.beam_center_x"), -BEAM_CENTER_LIMIT_PX, BEAM_CENTER_LIMIT_PX, DEFAULT_CALIBRATION['beam_center_x'], 1)),
+            ("spin_y", (tr("calibration.beam_center_y"), -BEAM_CENTER_LIMIT_PX, BEAM_CENTER_LIMIT_PX, DEFAULT_CALIBRATION['beam_center_y'], 1)),
             ("spin_orient", (tr("calibration.detector_orientation"), -180, 180, DEFAULT_CALIBRATION['detector_orient_deg'], 1)),
             ("spin_tilt", (tr("calibration.detector_tilt"), -180, 180, DEFAULT_CALIBRATION['detector_tilt_deg'], 1)),
             ("spin_phi", (tr("calibration.detector_phi"), -180, 180, DEFAULT_CALIBRATION['detector_phi_deg'], 1)),
@@ -224,24 +228,33 @@ class CalibrationApp(BaseImageTab):
         self.spin_x.setToolTip(tr("calibration.beam_center.tooltip"))
         self.spin_y.setToolTip(tr("calibration.beam_center.tooltip"))
 
-        # Wavelength/Energy section
+        # Wavelength/Energy section: two fields for one wavelength.
         self.spin_wl_ang = QDoubleSpinBox()
-        self.spin_wl_ang.setRange(0.01, 10.0)
-        self.spin_wl_ang.setSingleStep(0.001)
         self.spin_wl_ang.setDecimals(4)
+        self.spin_energy_ev = QDoubleSpinBox()
+        # Any positive value a field can show; each limit is the other field's limit for the same radiation,
+        # so neither field can be given a value the other has to clamp.
+        smallest_wavelength = 10.0 ** -self.spin_wl_ang.decimals()
+        smallest_energy = 10.0 ** -self.spin_energy_ev.decimals()
+        self.spin_wl_ang.setRange(smallest_wavelength, HC_E / smallest_energy)
+        self.spin_energy_ev.setRange(smallest_energy, HC_E / smallest_wavelength)
+
+        self.spin_wl_ang.setSingleStep(0.001)
         self.spin_wl_ang.setValue(DEFAULT_CALIBRATION['wavelength_A'])
         self.spin_wl_ang.setAlignment(Qt.AlignmentFlag.AlignRight)
         self.spin_wl_ang.setMinimumWidth(AppStyle.wide_input_min_width())
+        self.spin_wl_ang.setKeyboardTracking(False)
         self.spin_wl_ang.valueChanged.connect(self.on_wavelength_changed)
+        self.spin_wl_ang.editingFinished.connect(self._apply_pending_update)
         params_form.addRow(QLabel(tr("calibration.wavelength")), self._right_aligned_field_row(self.spin_wl_ang))
 
-        self.spin_energy_ev = QDoubleSpinBox()
-        self.spin_energy_ev.setRange(100.0, 50000.0)
         self.spin_energy_ev.setSingleStep(1.0)
         self.spin_energy_ev.setValue(DEFAULT_CALIBRATION['energy_eV'])
         self.spin_energy_ev.setAlignment(Qt.AlignmentFlag.AlignRight)
         self.spin_energy_ev.setMinimumWidth(AppStyle.wide_input_min_width())
+        self.spin_energy_ev.setKeyboardTracking(False)
         self.spin_energy_ev.valueChanged.connect(self.on_energy_changed)
+        self.spin_energy_ev.editingFinished.connect(self._apply_pending_update)
         energy_label = QLabel(tr("calibration.energy"))
         params_form.addRow(energy_label, self._right_aligned_field_row(self.spin_energy_ev))
 
@@ -408,7 +421,10 @@ class CalibrationApp(BaseImageTab):
         spin.setDecimals(4 if step < 0.01 else 2)
         spin.setAlignment(Qt.AlignmentFlag.AlignRight)
         spin.setMinimumWidth(AppStyle.wide_input_min_width())
+        # A typed number counts once it is entered or the field is left, not digit by digit.
+        spin.setKeyboardTracking(False)
         spin.valueChanged.connect(self._schedule_calibration_update)
+        spin.editingFinished.connect(self._apply_pending_update)
 
         if form is not None:
             form.addRow(QLabel(label), self._right_aligned_field_row(spin))
@@ -435,6 +451,11 @@ class CalibrationApp(BaseImageTab):
             self.image_viewer.clear_overlays(group='standard-rings')
         self.parent_app.show_status(tr("calibration.status.pending"))
         self._calibration_update_timer.start(self._calibration_update_delay_ms)
+
+    def _apply_pending_update(self):
+        """Enter or leaving a field applies a waiting change without the delay that gathers held steps."""
+        if self._calibration_update_timer.isActive():
+            self._calibration_update_timer.start(0)
 
     def _clear_calculated_ring(self) -> None:
         if hasattr(self, 'calculated_ring_center'):
@@ -608,27 +629,30 @@ class CalibrationApp(BaseImageTab):
 
     def calibrate_and_update_status(self):
         """Update calibration and status information"""
+        self._calibration_update_timer.stop()
         self.update_plot_calibration()
         self.update_status_info()
         self.parent_app.show_status(tr("calibration.status.updated"))
 
     def on_wavelength_changed(self, *_args):
-        """Handle wavelength changes"""
-        wavelength = self.spin_wl_ang.value()
-        energy = HC_E / wavelength
-        self.spin_energy_ev.blockSignals(True)
-        self.spin_energy_ev.setValue(energy)
-        self.spin_energy_ev.blockSignals(False)
+        """The wavelength field was edited: the energy field follows."""
+        self._show_energy()
         self._schedule_calibration_update()
 
     def on_energy_changed(self, *_args):
-        """Handle energy changes"""
-        energy = self.spin_energy_ev.value()
-        wavelength = HC_E / energy
+        """The energy field was edited: its wavelength is used exactly, and the wavelength field shows it rounded."""
+        wavelength = HC_E / self.spin_energy_ev.value()
+        self._shown_geometry["wavelength_A"] = wavelength
         self.spin_wl_ang.blockSignals(True)
         self.spin_wl_ang.setValue(wavelength)
         self.spin_wl_ang.blockSignals(False)
         self._schedule_calibration_update()
+
+    def _show_energy(self) -> None:
+        """The energy field shows the wavelength the calculation uses."""
+        self.spin_energy_ev.blockSignals(True)
+        self.spin_energy_ev.setValue(HC_E / self._geometry_value("wavelength_A"))
+        self.spin_energy_ev.blockSignals(False)
 
     def _geometry_fields(self) -> dict:
         return {
@@ -648,10 +672,12 @@ class CalibrationApp(BaseImageTab):
 
     def restore_session_state(self, state: dict) -> None:
         """Restore calibration parameters from the last saved session."""
-        for key, spin in self._geometry_fields().items():
-            value = state.get(key)
-            if value is not None:
-                spin.setValue(float(value))
+        saved = {key: float(state[key]) for key in self._geometry_fields() if state.get(key) is not None}
+        for key, value in saved.items():
+            self._geometry_fields()[key].setValue(value)
+        # A field rounds what it shows; the saved number stays the one used.
+        self._shown_geometry.update(saved)
+        self._show_energy()
 
     def show_geometry(self, calibration) -> None:
         """Show a calibration's numbers in the fields; showing them is not an edit."""
@@ -659,6 +685,8 @@ class CalibrationApp(BaseImageTab):
 
     def show_values(self, geometry: dict) -> None:
         """Show these numbers in the fields, as read earlier with ``get_session_state``."""
+        # An edit still waiting to be applied was to the numbers these replace.
+        self._calibration_update_timer.stop()
         self._shown_geometry = dict(geometry)
         for key, spin in self._geometry_fields().items():
             value = self._shown_geometry.get(key)
@@ -668,14 +696,12 @@ class CalibrationApp(BaseImageTab):
             spin.setRange(min(spin.minimum(), value), max(spin.maximum(), value))
             spin.setValue(value)
             spin.blockSignals(False)
-        self.spin_energy_ev.blockSignals(True)
-        self.spin_energy_ev.setValue(HC_E / self.spin_wl_ang.value())
-        self.spin_energy_ev.blockSignals(False)
+        self._show_energy()
 
     def _geometry_value(self, key: str) -> float:
         """A field that still displays a shown number stands for that number, not its rounding."""
         spin = self._geometry_fields()[key]
-        shown = getattr(self, "_shown_geometry", {}).get(key)
+        shown = self._shown_geometry.get(key)
         if shown is not None and abs(spin.value() - shown) <= 0.5 * 10 ** -spin.decimals() * (1 + 1e-9):
             return shown
         return spin.value()
@@ -976,14 +1002,16 @@ class CalibrationApp(BaseImageTab):
         file_status = get_profile_file_status(filename, mask_dir=MASK_BASE_DIR)
         
         # Gather parameters
-        wavelength_A = self.spin_wl_ang.value()
+        wavelength_A = self._geometry_value("wavelength_A")
         pixel_size_um = self.spin_pixel.value()
         beam_position = (self.spin_x.value(), self.spin_y.value())
         distance = self.spin_dist.value()
         if self.image_data is not None:
             image_size = list(self.image_data.data.shape[::-1])
         else:
-            image_size = [int(self.spin_x.maximum()), int(self.spin_y.maximum())]
+            # No image is open: the size the shared calibration was last given, or none.
+            calibration = getattr(self.parent_app, "calibration", None)
+            image_size = [int(getattr(calibration, name, None) or 0) for name in ("width", "height")]
 
         # Write to YAML using beamline-specific naming
         yaml_path = os.path.join(dir_path, file_status['calibration_file'])
@@ -1051,7 +1079,6 @@ class CalibrationApp(BaseImageTab):
         if event.button == Qt.MouseButton.MiddleButton:
             self.spin_x.setValue(event.x)
             self.spin_y.setValue(event.y)
-            self._calibration_update_timer.stop()
             self.calibrate_and_update_status()
             return
         

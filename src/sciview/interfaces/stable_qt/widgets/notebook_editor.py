@@ -46,7 +46,7 @@ EDITOR_STRINGS = (
     "empty_insert_result", "empty_plot_detail", "empty_add_image", "empty_add_image_detail",
     "new", "open", "save_as", "save", "saved_state", "unsaved_state", "saving_state",
     "save_failed_state",
-    "figure_controls", "separation",
+    "figure_controls", "separation", "separation_less", "separation_more",
     "palette", "line_style", "line_width", "display_gain",
     "color", "use_palette", "close_inspector", "solid", "dash",
     "dot", "dash_dot", "missing_object", "expand", "collapse",
@@ -259,6 +259,10 @@ class NotebookBridge(QObject):
                 if state != plot.state:
                     self.pane.revise(plot, state=state)
 
+        if control == "spacing" and key in self.pane.document.objects:
+            # Separation is one number of the whole figure: a press made before the last one
+            # came back to the page is to the version that one left.
+            key = self.pane.document.current(key).id
         self._edit(key, change)
 
     @pyqtSlot(str, int, str, str)
@@ -498,8 +502,8 @@ class NotebookEditor(QWidget):
         default_width = resolve_plot_style(self.parent_app).line_width
         failed = sum(curve.x is None for curve in plot.curves)
         return {
-            # The spacing slider's 100 % mark.
-            "spacing_reference": max(default_spacing(plot), plot.state.spacing / 3, np.finfo(float).eps),
+            # One press of a Separation button: a tenth of the spacing a Waterfall starts with.
+            "spacing_step": default_spacing(plot) / 10,
             "curves": [
                 {
                     **asdict(look), "source": curve.source,

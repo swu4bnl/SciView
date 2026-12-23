@@ -144,6 +144,7 @@ const iconPaths = {
   eye: ['M2.5 12S6 5.8 12 5.8 21.5 12 21.5 12 18 18.2 12 18.2 2.5 12 2.5 12z', 'M12 9.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 1 0 0-5.6z'],
   eye_off: ['M4 4l16 16', 'M9.9 6.1A9 9 0 0 1 12 5.8c6 0 9.5 6.2 9.5 6.2a16 16 0 0 1-2.9 3.6', 'M6.6 7.7A15.6 15.6 0 0 0 2.5 12S6 18.2 12 18.2a9 9 0 0 0 4.2-1'],
   plus: ['M12 5v14', 'M5 12h14'],
+  minus: ['M5 12h14'],
   trash: ['M4 7h16', 'M9 7V4h6v3', 'M6.5 7l1 13h9l1-13', 'M10 11v6', 'M14 11v6'],
   grip: ['M9 6v.01', 'M15 6v.01', 'M9 12v.01', 'M15 12v.01', 'M9 18v.01', 'M15 18v.01'],
 };
@@ -877,19 +878,73 @@ function plotNodeView(node, view, getPos) {
   function buildCurveSettings() {
     const collectionSection = settingsSection('waterfall', strings.waterfall_section);
     const defaultSection = settingsSection('curves', strings.all_curves);
-    const spacing = rangeControl(strings.separation, { min: '0', max: '300', step: '1' });
-    const spacingValue = numberControl(strings.separation, { min: '0' });
-    addFigureTool(collectionSection, strings.separation, spacing, spacingValue).classList.add('figure-tool-range');
-    spacingValue.addEventListener('change', () => {
-      if (spacingValue.reportValidity()) bridge.setPlotControl(id, 'spacing', spacingValue.value);
-    });
-    spacing.addEventListener('input', () => {
-      const value = Number((objects[id].spacing_reference * Number(spacing.value) / 100).toPrecision(4));
-      spacingValue.value = String(value);
-      card.preview = { state: { spacing: value } };
+    // Separation is tuned by eye. A press moves the curves one step, a hold keeps stepping, faster and faster,
+    // and the plot follows. Letting go makes the whole press one change, which Undo takes back at once.
+    const spacingRow = htmlElement('div', 'figure-tool figure-stepper');
+    spacingRow.setAttribute('role', 'group');
+    spacingRow.setAttribute('aria-label', strings.separation);
+    spacingRow.append(htmlElement('span', '', strings.separation));
+    collectionSection.append(spacingRow);
+    let stepping = null;
+    function step() {
+      stepping.steps += 1;
+      // The step is the figure's own and the same through one press; separation ends at zero.
+      stepping.value = Math.max(0, stepping.start + stepping.direction * stepping.steps * stepping.size);
+      card.preview = { state: { spacing: stepping.value } };
       renderPlot(card);
-    });
-    spacing.addEventListener('change', () => bridge.setPlotControl(id, 'spacing', spacingValue.value));
+    }
+    function repeat() {
+      step();
+      stepping.interval = Math.max(30, stepping.interval * .85);
+      stepping.timer = setTimeout(repeat, stepping.interval);
+    }
+    function startStepping(direction) {
+      // A press right after another starts from what the plot shows, also before that change has come back.
+      const start = card.preview?.state?.spacing ?? objects[id].state.spacing;
+      stepping = {
+        direction, start, value: start, steps: 0, size: objects[id].spacing_step,
+        before: card.preview, interval: 140, timer: null,
+      };
+      step();
+    }
+    function finishStepping() {
+      window.removeEventListener('pointerup', finishStepping);
+      window.removeEventListener('pointercancel', finishStepping);
+      if (!stepping) return;
+      clearTimeout(stepping.timer);
+      const { start, value, before } = stepping;
+      stepping = null;
+      if (value !== start) bridge.setPlotControl(id, 'spacing', String(value));
+      else card.preview = before;
+    }
+    function stepper(direction, icon, label) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.spacingStep = direction > 0 ? 'more' : 'less';
+      setIcon(button, icon, label);
+      button.addEventListener('pointerdown', event => {
+        if (event.button !== 0 || stepping) return;
+        startStepping(direction);
+        stepping.timer = setTimeout(repeat, 400);
+        window.addEventListener('pointerup', finishStepping);
+        window.addEventListener('pointercancel', finishStepping);
+      });
+      // A held key repeats by itself.
+      button.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        if (stepping) step();
+        else startStepping(direction);
+      });
+      button.addEventListener('keyup', event => {
+        if (event.key === 'Enter' || event.key === ' ') finishStepping();
+      });
+      button.addEventListener('blur', finishStepping);
+      spacingRow.append(button);
+      return button;
+    }
+    const spacingLess = stepper(-1, 'minus', strings.separation_less);
+    stepper(1, 'plus', strings.separation_more);
     const palette = selectControl(['viridis', 'plasma', 'cividis', 'turbo'].map(value => [value, value]), strings.palette);
     addFigureTool(collectionSection, strings.palette, palette);
     palette.addEventListener('change', () => bridge.setPlotControl(id, 'palette', palette.value));
@@ -966,7 +1021,8 @@ function plotNodeView(node, view, getPos) {
       addFigureTool(selectedSection, label, range, number).classList.add('figure-tool-range');
     }
     return {
-      focusTarget: spacing, spacing, spacingValue, palette, defaultLineStyle, defaultLineWidth,
+      focusTarget: spacingLess, spacingRow, steppingValue: () => stepping?.value,
+      palette, defaultLineStyle, defaultLineWidth,
       selectedSection, selectedName, color, usePalette, lineStyle, numbers, ranges,
     };
   }
@@ -1757,13 +1813,10 @@ function plotNodeView(node, view, getPos) {
         });
         return;
       }
-      const { spacing, spacingValue, palette, defaultLineStyle, defaultLineWidth } = curveSettings;
-      if (card.preview?.state?.spacing === undefined) {
-        const reference = object.spacing_reference || 1;
-        spacing.value = String(Math.max(0, Math.min(300, Math.round(state.spacing / reference * 100))));
-        if (document.activeElement !== spacingValue) spacingValue.value = String(Number(state.spacing.toPrecision(4)));
-      }
-      spacingValue.title = spacingText(object, state.spacing);
+      const { spacingRow, steppingValue, palette, defaultLineStyle, defaultLineWidth } = curveSettings;
+      // A press that is still held goes on showing where it has got to.
+      if (steppingValue() !== undefined) card.preview = { state: { spacing: steppingValue() } };
+      spacingRow.title = spacingText(object, state.spacing);
       palette.value = state.palette;
       defaultLineStyle.value = state.default_line_style;
       if (document.activeElement !== defaultLineWidth) defaultLineWidth.value = String(state.default_line_width);
@@ -2098,10 +2151,11 @@ window.sciview = {
       bridge.failed(strings.missing_object);
       return;
     }
-    for (const key of ['width', 'height', 'state', 'title', 'figure', 'limits', 'lut', 'summary', 'failed', 'can_add']) {
+    for (const key of [
+      'width', 'height', 'state', 'title', 'figure', 'limits', 'lut', 'summary', 'failed', 'can_add', 'spacing_step',
+    ]) {
       if (key in presentation) object[key] = presentation[key];
     }
-    object.spacing_reference = presentation.spacing_reference || object.spacing_reference;
     if (presentation.curves) {
       const curves = new Map(presentation.curves.map(curve => [curve.index, curve]));
       for (const curve of object.curves) {
