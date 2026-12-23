@@ -41,8 +41,6 @@ class ViewerToolbarAction:
 class ViewerToolbarGroup:
     key: str
     actions: tuple[str, ...]
-    # Fixed groups stay visible beside the other tools when a narrow viewer scrolls them.
-    fixed: bool = False
 
 
 @dataclass(frozen=True)
@@ -273,21 +271,24 @@ VIEWER_TOOLBAR_ACTIONS = (
     # Curve viewers keep their own Home command; image viewers use Fit.
     ViewerToolbarAction("home", "viewer.home.label", "viewer.home.tooltip"),
     ViewerToolbarAction("auto", "viewer.auto.label", "viewer.auto.tooltip"),
-    ViewerToolbarAction("more", "viewer.more.label", "viewer.more.tooltip"),
+    ViewerToolbarAction("save_data", "viewer.save_data.label", "viewer.save_data.tooltip"),
+    ViewerToolbarAction("snapshot", "viewer.snapshot.label", "viewer.snapshot.tooltip"),
     ViewerToolbarAction("copy", "viewer.copy.label", "viewer.copy.tooltip"),
     ViewerToolbarAction("save", "viewer.save.label", "viewer.save.tooltip"),
 )
 
-# Auto leads the display group so it sits directly beside the Max/Min limits.
+# The groups of the image toolbar, left to right. The display group begins with the tab's
+# color controls, so Auto stands beside the Max/Min limits it sets; the last group is what is
+# taken from the view.
 VIEWER_TOOLBAR_GROUPS = (
     ViewerToolbarGroup("navigation", ("pan", "zoom", "fit")),
     ViewerToolbarGroup("overlays", ("beam_center", "mask")),
     ViewerToolbarGroup("display", ("auto",)),
-    ViewerToolbarGroup("output", ("more",), fixed=True),
+    ViewerToolbarGroup("output", ("save_data", "snapshot")),
 )
 
-# Rarely used actions offered from the More button's menu instead of the toolbar.
-VIEWER_OVERFLOW_ACTIONS = ("copy", "save")
+# What the Snapshot button's menu offers.
+VIEWER_SNAPSHOT_ACTIONS = ("copy", "save")
 
 VIEWER_TOOL_ICON_FILES = {
     "pan": "viewer_pan.svg",
@@ -297,9 +298,10 @@ VIEWER_TOOL_ICON_FILES = {
     "mask": "tab_mask_editing.svg",
     "home": "viewer_home.svg",
     "auto": "viewer_auto.svg",
-    "more": "tool_more.svg",
+    "save_data": "viewer_save.svg",
+    "snapshot": "viewer_snapshot.svg",
     "copy": "viewer_copy.svg",
-    "save": "viewer_save.svg",
+    "save": "viewer_save_snapshot.svg",
 }
 
 # Overlay toggles show what they control together with an eye for its visibility.

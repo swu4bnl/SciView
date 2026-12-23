@@ -81,6 +81,7 @@ class AppStyle:
         'field_label_width': 48,
         'input_min_width': 92,          # used by tiled_browser form fields
         'wide_input_min_width': 150,
+        'colormap_min_width': 128,      # swatch, a short name and the arrow
         'compact_input_min_width': 92,  # same value; distinct semantic role
         'inline_label_width': 52,
         'unit_label_width': 18,
@@ -387,6 +388,10 @@ class AppStyle:
                 border: 2px solid {border_active};
                 background-color: {input_surface};
             }}
+            /* A filter field whose filter is leaving something out: a tint, apart from the focus border. */
+            QLineEdit[sciview_filtering="true"], QLineEdit[sciview_filtering="true"]:focus {{
+                background-color: {accent_tint};
+            }}
             QComboBox {{
                 border: 1px solid {border};
                 border-radius: 4px;
@@ -558,6 +563,7 @@ class AppStyle:
             'surface_alt':    theme['control_hover'].name(),
             'border':         theme['border'].name(),
             'border_active':  theme['accent'].name(),
+            'accent_tint':    cls._mixed(theme['base'], theme['accent'], 0.22).name(),
             'text_primary':   theme['text'].name(),
             'text_secondary': theme['muted'].name(),   # muted but legible
             'text_muted':     theme['muted'].name(),   # disabled / very quiet
@@ -582,6 +588,14 @@ class AppStyle:
             # --- layout scalars used in QSS ---
             'handle_width': cls.LAYOUT['splitter_handle_width'],
         }
+
+    @staticmethod
+    def _mixed(color: QColor, other: QColor, share: float) -> QColor:
+        """``color`` with ``share`` of ``other`` mixed in."""
+        return QColor(*(
+            round(a + (b - a) * share)
+            for a, b in zip((color.red(), color.green(), color.blue()), (other.red(), other.green(), other.blue()))
+        ))
 
     @classmethod
     def format_style(cls, style_key, **extra_vars):
@@ -850,30 +864,33 @@ class AppStyle:
         return QSize(size, max(cls.standard_button_min_height(), size - cls.control_px(2)))
 
     @classmethod
-    def viewer_toolbar_button_size(cls):
+    def viewer_toolbar_button_size(cls, caption_height=None):
         """Return the fixed tool-button size for the image viewer toolbar.
 
-        Sized so a tool cell's natural height (icon + caption) exactly equals
-        the height of the two-row display controls (colormap/scale/levels)
-        placed beside it in the same toolbar row — leaving no slack for Qt to
-        redistribute, so both cells' top and bottom edges line up exactly.
+        Sized so a tool cell (button + caption) is as tall as the two rows of
+        display fields beside it. ``caption_height`` is the caption as it is
+        laid out, which makes the two line up exactly; without one, the height
+        is estimated from the caption font.
         """
-        display_controls_height = (2 * cls.toolbar_text_button_height()) + cls.LAYOUT['toolbar_spacing']
-        caption_height = cls.font_px('caption') + (cls.control_px(cls.CSS_TOKENS['label_padding_v']) * 2)
+        field_height = cls.toolbar_symbol_button_size().height()
+        if caption_height is None:
+            caption_height = cls.font_px('caption') + (cls.control_px(cls.CSS_TOKENS['label_padding_v']) * 2)
         size = max(
-            cls.toolbar_symbol_button_size().height(),
-            display_controls_height - caption_height - cls.LAYOUT['tool_label_spacing'],
+            field_height,
+            (2 * field_height) + cls.LAYOUT['toolbar_spacing'] - caption_height - cls.LAYOUT['tool_label_spacing'],
         )
         return QSize(size, size)
 
     @classmethod
-    def viewer_toolbar_icon_size(cls):
-        """Return the themed icon size for viewer toolbar buttons.
+    def viewer_toolbar_icon_size(cls, button_side=None):
+        """Return the themed icon size for viewer toolbar buttons of ``button_side`` pixels.
 
         Snapped to the nearest size pre-rendered by load_icon() so icons are
         never rescaled on the fly.
         """
-        target = cls.viewer_toolbar_button_size().width() * cls.LAYOUT['viewer_toolbar_icon_ratio']
+        if button_side is None:
+            button_side = cls.viewer_toolbar_button_size().width()
+        target = button_side * cls.LAYOUT['viewer_toolbar_icon_ratio']
         size = min((16, 18, 20, 22, 24, 28, 32), key=lambda bucket: abs(bucket - target))
         return QSize(size, size)
 
@@ -956,6 +973,16 @@ class AppStyle:
         return workspace_root / cls.ASSETS_RELATIVE_DIR
 
     @classmethod
+    def _icon_pixel_sizes(cls) -> tuple[int, ...]:
+        """The pixel sizes an icon is rendered at: every icon size at 100% and at each screen's scale.
+
+        A display scaled to 150% draws a 20-point icon on 30 pixels; with no pixmap of that size Qt
+        resamples the nearest one, and the icon is blurred.
+        """
+        ratios = {1.0} | {screen.devicePixelRatio() for screen in QApplication.screens()}
+        return tuple(sorted({round(size * ratio) for size in cls._ICON_SIZES for ratio in ratios}))
+
+    @classmethod
     def load_icon(cls, workspace_root: Path, filename: str) -> QIcon:
         """Load a themed icon file if available, else return an empty icon."""
         path = cls.icon_directory(workspace_root) / filename
@@ -965,13 +992,14 @@ class AppStyle:
             return QIcon(str(path))
 
         colors = cls.theme_colors()
+        sizes = cls._icon_pixel_sizes()
         identity = cls._ICON_CACHE_HEADER + path.read_bytes() + repr((
-            QT_VERSION_STR, cls._ICON_SIZES, colors['icon'].rgba(), colors['checked_fg'].rgba(),
+            QT_VERSION_STR, sizes, colors['icon'].rgba(), colors['checked_fg'].rgba(),
             colors['muted'].rgba(),
         )).encode('ascii')
         key = sha256(identity).hexdigest()
         cached = QIcon()
-        for size in cls._ICON_SIZES:
+        for size in sizes:
             for mode, state in cls._ICON_STATES:
                 pixmap = QPixmapCache.find(f'sciview:{key}:{size}:{mode}:{state}')
                 if pixmap is None:
@@ -996,11 +1024,11 @@ class AppStyle:
                 valid = stream.status() == QDataStream.Status.Ok and not icon.isNull()
                 source.close()
                 if valid:
-                    cls._remember_icon(key, icon)
+                    cls._remember_icon(key, icon, sizes)
                     return QIcon(icon)
             logger.warning("Could not read icon cache %s; regenerating", cache_path)
             icon = QIcon()
-        for size in cls._ICON_SIZES:
+        for size in sizes:
             icon.addPixmap(cls._render_svg_pixmap(path, size, colors['icon']))
             icon.addPixmap(
                 cls._render_svg_pixmap(path, size, colors['checked_fg']),
@@ -1027,17 +1055,18 @@ class AppStyle:
                     obsolete.unlink()
             except OSError:
                 logger.warning("Could not persist icon cache %s", cache_path, exc_info=True)
-        cls._remember_icon(key, icon)
+        cls._remember_icon(key, icon, sizes)
         return QIcon(icon)
 
     @classmethod
-    def _remember_icon(cls, key: str, icon: QIcon) -> None:
+    def _remember_icon(cls, key: str, icon: QIcon, sizes: tuple[int, ...]) -> None:
         # Qt owns this bounded cache and clears pixmaps before GUI teardown.
-        for size in cls._ICON_SIZES:
+        # A scale of 1 asks for the pixmap as it was rendered, not for one resampled to the screen.
+        for size in sizes:
             for mode, state in cls._ICON_STATES:
                 QPixmapCache.insert(
                     f'sciview:{key}:{size}:{mode}:{state}',
-                    icon.pixmap(size, size, mode, state),
+                    icon.pixmap(QSize(size, size), 1.0, mode, state),
                 )
 
     @classmethod 
@@ -1513,7 +1542,7 @@ class AppStyle:
             if label_width in cls.FORM_UI:
                 widget.setMinimumWidth(cls.control_px(cls.FORM_UI[label_width]))
             if widget.property("sciview_display_control"):
-                widget.setFixedHeight(cls.toolbar_text_button_height())
+                widget.setFixedHeight(cls.toolbar_symbol_button_size().height())
             if hasattr(widget, 'refresh_theme'):
                 widget.refresh_theme()
             elif hasattr(widget, 'figure'):

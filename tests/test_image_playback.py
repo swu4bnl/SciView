@@ -53,6 +53,12 @@ def click_row(tab, row, modifiers=Qt.KeyboardModifier.NoModifier, offset=100):
     )
 
 
+def play_button_state(tab):
+    """What the Play button offers: whether it is pressed, its tooltip, its name and its icon."""
+    button = tab.folder_play_button
+    return button.isChecked(), button.toolTip(), button.accessibleName(), button.icon().pixmap(24, 24).toImage()
+
+
 def add_files(tab, tmp_path, count):
     paths = [tmp_path / f"{index}.tif" for index in range(count)]
     tab.is_batch_loading = True
@@ -78,7 +84,8 @@ def test_multiselection_selection_order_tracks_clicks_and_folder_changes(browser
     selected = (str(paths[0]), str(paths[2]))
     assert tab.session_manager.collection.selected_paths == selected
     assert tab.session_manager.collection.pinned_path is None
-    assert tab.folder_timeline.maximum() == 1
+    # The image on the canvas is the second of the two that Play and the arrow keys step through.
+    assert tab.folder_frame_label.text() == "2 / 2"
 
     click_row(tab, 1)
     click_row(tab, 3, Qt.KeyboardModifier.ShiftModifier)
@@ -130,10 +137,6 @@ def test_keyboard_navigation_moves_through_selection_and_pauses_playback(browser
     click_row(tab, 2, Qt.KeyboardModifier.ControlModifier, offset=10)
     selected = (str(paths[0]), str(paths[2]))
 
-    QTest.keyClick(tab.folder_timeline, Qt.Key.Key_Up)
-    assert tab.session_manager.collection.current_reference.path == selected[0]
-    assert tab.session_manager.collection.selected_paths == selected
-
     for key, expected in (
         (Qt.Key.Key_Up, selected[0]),
         (Qt.Key.Key_Down, selected[1]),
@@ -163,8 +166,18 @@ def test_playback_transport_advances_speed_and_loops(browser, tmp_path):
 
     tab.folder_play_button.click()
     interval = tab.folder_play_timer.interval()
-    tab.folder_playback_speed_button.click()
+    # Each click on the speed button moves to the next of three speeds, named in plain words,
+    # and from the last round to the first.
+    speed = tab.folder_playback_speed_button
+    names = {speed.accessibleName()}
+    speed.click()
     assert tab.folder_play_timer.interval() != interval
+    names.add(speed.accessibleName())
+    speed.click()
+    names.add(speed.accessibleName())
+    assert len(names) == 3 and speed.text() == "" and speed.accessibleName() in speed.toolTip()
+    speed.click()
+    assert tab.folder_play_timer.interval() == interval
 
     tab._advance_folder_playback()
     assert tab.session_manager.collection.current_reference.path == selected[1]
@@ -188,6 +201,35 @@ def test_playback_transport_advances_speed_and_loops(browser, tmp_path):
     tab._auto_refresh_folder_browser()
     assert not tab.folder_play_timer.isActive()
     assert tab.session_manager.collection.selected_paths == (str(paths[0]),)
+
+
+def test_play_button_offers_play_again_however_playback_stops(browser, tmp_path):
+    tab, app = browser
+    add_files(tab, tmp_path, 3)
+    app.processEvents()
+    tab.folder_files_list.setCurrentRow(0)
+    tab._toggle_selected_pinned_image()
+    stopped = play_button_state(tab)
+    tab.folder_play_button.click()
+    playing = play_button_state(tab)
+    assert tab.folder_play_timer.isActive() and playing[0] and not stopped[0]
+    assert all(now != before for now, before in zip(playing, stopped))
+    tab.folder_play_button.click()
+
+    for stop in (
+        tab.folder_play_button.click,
+        lambda: [tab._advance_folder_playback() for _ in range(3)],  # Past the last image, without Repeat.
+        lambda: QTest.keyClick(tab.folder_files_list, Qt.Key.Key_Down),
+        lambda: click_row(tab, 1),
+        lambda: select_exploration_task(tab, "difference"),
+        lambda: tab.comparison_weight_spin.setValue(tab.comparison_weight_spin.value() / 2),
+        tab.hide,
+    ):
+        click_row(tab, 0)
+        tab.folder_play_button.click()
+        assert tab.folder_play_timer.isActive() and play_button_state(tab) == playing
+        stop()
+        assert not tab.folder_play_timer.isActive() and play_button_state(tab) == stopped
 
 
 def test_lazy_playback_coalesces_requests_reuses_cache_and_reports_errors(browser, tmp_path, monkeypatch):
@@ -218,31 +260,32 @@ def test_lazy_playback_coalesces_requests_reuses_cache_and_reports_errors(browse
     try:
         tab.folder_files_list.setCurrentRow(0)
         wait_until(started.is_set)
+        stopped = play_button_state(tab)
         tab.folder_play_button.click()
         tab._advance_folder_playback()
         assert tab.session_manager.collection.current_reference.path == str(paths[0])
-        tab.folder_timeline.setValue(1)
-        tab.folder_timeline.setValue(2)
+        click_row(tab, 1)
+        click_row(tab, 2)
         assert not tab.folder_play_timer.isActive()
         release.set()
         wait_until(lambda: tab._browser_load_worker is None)
         assert reads == [0, 2]
         np.testing.assert_array_equal(tab.image_viewer.source_array, np.full((4, 4), 2))
-        tab.folder_timeline.setValue(0)
+        click_row(tab, 0)
         np.testing.assert_array_equal(tab.image_viewer.source_array, np.zeros((4, 4)))
         assert reads == [0, 2]
-        tab.folder_timeline.setValue(1)
+        click_row(tab, 1)
         assert not tab.image_viewer.isEnabled()
         wait_until(lambda: tab._browser_load_worker is None)
         assert tab.image_viewer.isEnabled()
         assert len(tab.session_manager.cache_manager.data_cache) == 2
-        tab.folder_timeline.setValue(2)
+        click_row(tab, 2)
         wait_until(lambda: tab._browser_load_worker is None)
         assert reads == [0, 2, 1, 2]  # Frame 2 was evicted and reloaded on demand.
         tab.folder_play_button.click()
         tab._advance_folder_playback()
         wait_until(lambda: tab._browser_load_worker is None)
-        assert not tab.folder_play_timer.isActive()
+        assert not tab.folder_play_timer.isActive() and play_button_state(tab) == stopped
         assert "Unreadable test image" in tab.parent_app.last_status
         assert reads == [0, 2, 1, 2, 3]
     finally:
@@ -350,13 +393,26 @@ def test_pinned_playback_preserves_calculation_selection_and_rejects_incompatibl
     (tmp_path / "bad.tif").touch()
     tab._refresh_folder_browser(force=True)
     tab.folder_files_list.item(3).setSelected(True)
-    tab._seek_folder_sequence(1)
-    tab.folder_play_button.click()
-    previous = tab.image_viewer.source_array
-    tab._advance_folder_playback()
-    assert not tab.folder_play_timer.isActive()
-    assert tab.image_viewer.source_array is previous
-    assert "matching two-dimensional shapes" in tab.parent_app.last_status
+    stopped = play_button_state(tab)
+
+    def play_into_the_incompatible_image():
+        tab._seek_folder_sequence(1)
+        tab.folder_play_button.click()
+        previous = tab.image_viewer.source_array
+        tab._advance_folder_playback()
+        assert not tab.folder_play_timer.isActive() and play_button_state(tab) == stopped
+        assert tab.image_viewer.source_array is previous
+        assert "matching two-dimensional shapes" in tab.parent_app.last_status
+
+    play_into_the_incompatible_image()
+    select_exploration_task(tab, "opacity")
+    play_into_the_incompatible_image()
+    # Fade redraws only its blend while the two images are the ones drawn. The image playback
+    # stopped on is not drawn, so a new fade shows that image alone, under its own name.
+    tab.comparison_parameter_slider.setValue(tab.comparison_parameter_slider.value() + 10)
+    assert tab.image_viewer.source_array.shape == (3, 4)
+    assert "bad.tif" in tab.image_viewer._title_text and "0.tif" not in tab.image_viewer._title_text
+    assert not tab.image_viewer.save_data_button.isVisible()
 
 
 def test_file_hold_restores_flicker_after_playback_and_preserves_multiselection(browser, tmp_path):

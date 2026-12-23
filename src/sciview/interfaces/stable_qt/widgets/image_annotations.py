@@ -102,7 +102,7 @@ class ImageAnnotations(QObject):
             self.tool_actions[tool] = action
             self._add_strip_button(action)
         self.tool_actions[self._tool].setChecked(True)
-        self._add_separator()
+        strip_layout.addSpacing(AppStyle.LAYOUT["toolbar_group_spacing"])
 
         self.color_action = QAction(tr("annotations.color"), self)
         self.color_action.triggered.connect(self._choose_color)
@@ -117,7 +117,7 @@ class ImageAnnotations(QObject):
         strip_layout.addWidget(width_label)
         strip_layout.addWidget(self.stroke_width)
         self.opacity = QSpinBox()
-        self.opacity.setRange(10, 90)
+        self.opacity.setRange(10, 100)
         self.opacity.setSuffix("%")
         self.opacity.setValue(60)
         self.layer.setOpacity(self.opacity.value() / 100)
@@ -128,7 +128,7 @@ class ImageAnnotations(QObject):
         opacity_label.setBuddy(self.opacity)
         strip_layout.addWidget(opacity_label)
         strip_layout.addWidget(self.opacity)
-        self._add_separator()
+        strip_layout.addSpacing(AppStyle.LAYOUT["toolbar_group_spacing"])
         strip_layout.addStretch()
 
         self.show_marks = QAction(tr("annotations.show"), self)
@@ -180,12 +180,6 @@ class ImageAnnotations(QObject):
         self._strip.layout().addWidget(button)
         self._strip_buttons.append(button)
 
-    def _add_separator(self) -> None:
-        separator = QFrame()
-        separator.setFrameShape(QFrame.Shape.VLine)
-        separator.setFrameShadow(QFrame.Shadow.Plain)
-        self._strip.layout().addWidget(separator)
-
     def select_tool(self, tool: str) -> None:
         """Selecting a tool immediately enters drawing, without a second toggle."""
         if tool not in self.TOOLS:
@@ -210,9 +204,6 @@ class ImageAnnotations(QObject):
         self.button.setIcon(icon)
         self.button.setText("T" if self._tool == "text" else "")
         self.button.setFont(AppStyle.make_font("h3"))
-        size = AppStyle.viewer_toolbar_button_size()
-        self.button.setFixedSize(size)
-        self.button.setIconSize(AppStyle.viewer_toolbar_icon_size())
         AppStyle.apply_widget_style(self.button, "compact_button")
         AppStyle.apply_widget_style(self._strip, "viewer_toolbar")
         for action, filename in self._action_icons.items():

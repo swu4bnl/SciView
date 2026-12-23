@@ -8,8 +8,8 @@ viewer.palette_source_text:
     palette_source: Name of the artwork palette source, used as an attribution.
     text: Artist and artwork names associated with the selected color palette.
 viewer.save_displayed_image:
-  text: Save displayed image
-  context: File chooser title or type filter in the shared image viewer.
+  text: "Save snapshot"
+  context: "Title of the file chooser that saves a picture of the image view."
 viewer.png_images_png_all_files:
   text: PNG Images (*.png);;All Files (*)
   context: Image export file filter; preserve the glob patterns and double-semicolon separator.
@@ -32,14 +32,14 @@ viewer.beam_center.label:
   text: Beam Center
   context: Toggle for the calibrated direct-beam position marker on the detector image.
 viewer.beam_center.tooltip:
-  text: Show or hide the calibrated beam center marker. Display only.
-  context: Visibility control for the calibrated direct-beam position marker; it changes no data.
+  text: "Show or hide the calibrated beam center marker."
+  context: "Visibility control for the calibrated direct-beam position marker; it changes no data."
 viewer.mask.label:
   text: Mask
   context: Visibility toggle for the detector mask overlay, not a mask editing command.
 viewer.mask.tooltip:
-  text: Show or hide the active mask overlay. Display only; the mask itself is unchanged.
-  context: Visibility control for the active detector mask overlay; the mask and its use are unaffected.
+  text: "Show or hide the active mask overlay."
+  context: "Visibility control for the active detector mask overlay; the mask and its use are unaffected."
 viewer.home.label:
   text: Home
   context: Curve-viewer command for returning to the full plot extent; image viewers use Fit.
@@ -50,32 +50,38 @@ viewer.fit.label:
   text: Fit
   context: Image-viewer command that fits the whole image in the view.
 viewer.fit.tooltip:
-  text: Fit the whole image in the view. Resets pan and zoom only.
-  context: Resets image pan and zoom without modifying pixel data; not a curve-fitting command.
+  text: "Fit the whole image in the view."
+  context: "Resets image pan and zoom without modifying pixel data; not a curve-fitting command."
 viewer.annotate.label:
   text: Annotate
   context: Caption for the image-viewer toggle that opens the display-only drawing tools.
-viewer.more.label:
-  text: More
-  context: Caption for the image-viewer button that opens a menu of rarely used view actions.
-viewer.more.tooltip:
-  text: "More: copy or save the image view."
-  context: Tooltip for the overflow menu button holding the copy and save commands.
 viewer.auto.label:
   text: Auto
   context: Image-viewer command for automatically setting color limits from image intensities.
 viewer.auto.tooltip:
-  text: Set the Max and Min color limits from the current image. Display only.
-  context: Automatic intensity display limits; image pixel data is unchanged.
+  text: "Set the Max and Min color limits from the current image."
+  context: "Automatic intensity display limits; image pixel data is unchanged."
 viewer.copy.label:
-  text: Copy view to clipboard
-  context: Menu command for copying the displayed image view to the system clipboard.
+  text: "Copy snapshot"
+  context: "Menu command for copying a picture of the image view to the system clipboard."
 viewer.copy.tooltip:
-  text: Copy the image view to the clipboard. Include the current colors and overlays.
-  context: Copies a visual rendering rather than the source detector data.
+  text: "Copy a picture of the view, with its colors and overlays, to the clipboard."
+  context: "Copies a visual rendering rather than the source detector data."
 viewer.save.label:
-  text: Save view as PNG…
-  context: Menu command for exporting the displayed image view as a PNG file.
+  text: "Save snapshot as PNG…"
+  context: "Menu command for saving a picture of the image view as a PNG file."
 viewer.save.tooltip:
-  text: Save the image view as a PNG file. Include the current colors and overlays.
-  context: Exports a visual rendering rather than saving raw detector data.
+  text: "Save a picture of the view, with its colors and overlays, as a PNG file."
+  context: "Exports a visual rendering rather than saving detector data."
+viewer.snapshot.label:
+  text: "Snapshot"
+  context: "Caption of the image-viewer button whose menu copies or saves a picture of the view."
+viewer.snapshot.tooltip:
+  text: "Copy or save a picture of the view."
+  context: "Tooltip of the Snapshot button; a snapshot is a rendering, not the image's data."
+viewer.save_data.label:
+  text: "Save data"
+  context: "Caption of the image-viewer button that saves the numbers of the displayed calculated image, as opposed to a picture of the view."
+viewer.save_data.tooltip:
+  text: "Save the calculated image as a TIFF file."
+  context: "Tooltip of the Save data button, shown while the viewer displays an image calculated from two others."

@@ -26,9 +26,10 @@ def test_list_folder_filters_sorts_and_separates_subfolders(tmp_path):
     assert list_folder(
         tmp_path, patterns=("*.tif*",), name_filter="SCAN", descending=True
     ).file_names == ("c_scan.tif", "b_scan.TIFF", "a_scan.tif")
-    assert list_folder(
-        tmp_path, patterns=("*.tif*",), name_filter="[ab]_*"
-    ).file_names == ("a_scan.tif", "b_scan.TIFF")
+    filtered = list_folder(tmp_path, patterns=("*.tif*",), name_filter="[ab]_*")
+    assert filtered.file_names == ("a_scan.tif", "b_scan.TIFF")
+    # Only images count as left out by the filter: not the text file, not the folders.
+    assert filtered.filtered_out == 1 and listing.filtered_out == 0
 
 
 def test_list_folder_sorts_by_modification_time(tmp_path):

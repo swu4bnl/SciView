@@ -676,7 +676,7 @@ def test_rows_keep_their_places_and_checks_outlast_folders_while_a_figure_is_giv
     assert listed(shell) == [*((path, "x") for path in paths), *((path, "") for path in there)]
     assert selection(shell) == paths and looked_at(shell) == spare[2] and not files.selectedItems()
     assert collection.pinned_path is None and browser.comparison_controls_widget.isHidden()
-    assert not browser.waterfall_button.isVisible() and len(browser.findChildren(type(files))) == 1
+    assert len(browser.findChildren(type(files))) == 1
     # The name of a file the figure has is gray; the name of one that may be added is as anywhere.
     gray, plain = ink(shell, paths[0]), ink(shell, there[0])
     assert gray != plain and {ink(shell, path) for path in paths} == {gray}

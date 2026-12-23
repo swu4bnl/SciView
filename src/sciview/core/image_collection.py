@@ -65,8 +65,8 @@ class ImageCollection:
     pinned_path: str | None = None
     comparison_mode: ComparisonMode = ComparisonMode.FLICKER
     opacity: float = 0.5
-    add_b_percentage: int = 100
-    subtract_b_percentage: int = 100
+    add_b_percentage: float = 100
+    subtract_b_percentage: float = 100
     split_fraction: float = 0.5
     comparison_displays: dict[ComparisonMode, ComparisonDisplay] = field(
         default_factory=dict
@@ -134,10 +134,10 @@ class ImageCollection:
             raise ValueError("Opacity must be between 0 and 1.")
         self.opacity = float(value)
 
-    def set_add_b_percentage(self, value: int) -> None:
+    def set_add_b_percentage(self, value: float) -> None:
         self.add_b_percentage = _validated_percentage(value)
 
-    def set_subtract_b_percentage(self, value: int) -> None:
+    def set_subtract_b_percentage(self, value: float) -> None:
         self.subtract_b_percentage = _validated_percentage(value)
 
     def set_split_fraction(self, value: float) -> None:
@@ -196,8 +196,8 @@ class ImageCollection:
         if self.comparison_mode == ComparisonMode.OPACITY:
             return f"A*{1.0 - weight:.2f} + B*{weight:.2f}"
         if self.comparison_mode == ComparisonMode.ADD:
-            return f"A + B*{weight:.2f}"
-        return f"A - B*{weight:.2f}"
+            return f"A + B*{_weight_text(weight)}"
+        return f"A - B*{_weight_text(weight)}"
 
     def suggest_comparison_filename(
         self,
@@ -220,9 +220,9 @@ class ImageCollection:
                 f"{current_stem}_{percent}pct"
             )
         elif self.comparison_mode == ComparisonMode.ADD:
-            stem = f"{reference_stem}_plus_{current_stem}_x{weight:.2f}"
+            stem = f"{reference_stem}_plus_{current_stem}_x{_weight_text(weight)}"
         else:
-            stem = f"{reference_stem}_minus_{current_stem}_x{weight:.2f}"
+            stem = f"{reference_stem}_minus_{current_stem}_x{_weight_text(weight)}"
         return f"{stem}.tiff"
 
 
@@ -239,10 +239,19 @@ def _short_stem(name: str, limit: int) -> str:
     return f"{stem[:head]}~{stem[-(kept - head):]}"
 
 
-def _validated_percentage(value: int) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 100:
-        raise ValueError("B contribution must be an integer percentage from 0 to 100.")
+def _validated_percentage(value: float) -> float:
+    """A weight on B as a percentage: any amount, as a background is scaled before it is subtracted."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not np.isfinite(value) or value < 0:
+        raise ValueError("B weight must be a finite percentage of 0 or more.")
     return value
+
+
+def _weight_text(weight: float) -> str:
+    """A weight with two decimals, and more only where it has them: 0.80, 1.25, 0.875."""
+    text = f"{weight:.4f}"
+    while text.endswith("0") and len(text.split(".")[1]) > 2:
+        text = text[:-1]
+    return text
 
 
 def compare_image_arrays(
@@ -279,13 +288,11 @@ def compare_image_arrays(
             + np.asarray(current_array, dtype=np.float64) * opacity
         )
     if mode in (ComparisonMode.ADD, ComparisonMode.DIFFERENCE):
-        if not np.isfinite(current_weight) or not 0.0 <= current_weight <= 1.0:
-            raise ValueError("B contribution must be between 0 and 1.")
+        if not np.isfinite(current_weight) or current_weight < 0.0:
+            raise ValueError("B weight must be finite and 0 or more.")
     if mode == ComparisonMode.ADD:
-        return (
-            np.asarray(reference_array, dtype=np.float64)
-            + np.asarray(current_array, dtype=np.float64) * current_weight
-        )
+        weighted = np.multiply(current_array, current_weight, dtype=np.float64)
+        return np.add(reference_array, weighted, out=weighted)
     if mode == ComparisonMode.SPLIT:
         if not np.isfinite(split_fraction) or not 0.0 <= split_fraction <= 1.0:
             raise ValueError("Split fraction must be between 0 and 1.")
@@ -294,8 +301,6 @@ def compare_image_arrays(
         combined[:, boundary:] = current_array[:, boundary:]
         return combined
     if mode == ComparisonMode.DIFFERENCE:
-        return (
-            np.asarray(reference_array, dtype=np.float64)
-            - np.asarray(current_array, dtype=np.float64) * current_weight
-        )
+        weighted = np.multiply(current_array, current_weight, dtype=np.float64)
+        return np.subtract(reference_array, weighted, out=weighted)
     raise ValueError(f"Unsupported numerical comparison mode: {mode!r}")

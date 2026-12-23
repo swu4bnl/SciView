@@ -10,6 +10,8 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
     QApplication,
     QFileDialog,
+    QGraphicsItem,
+    QStyleOptionViewItem,
     QWidget,
 )
 
@@ -17,6 +19,7 @@ import pyqtgraph as pg
 
 from sciview.interfaces.stable_qt.widgets.image_viewer import ImageViewer
 from sciview.core.image_collection import ComparisonMode
+from sciview.interfaces.text import tr
 from tabs.image_browser_tab import ImageBrowserApp
 
 
@@ -102,7 +105,25 @@ def test_color_and_scalar_frame_transitions_preserve_channels_and_colormap(viewe
         assert viewer._image_item.getPixmap().toImage() == expected_image
 
 
-def test_fit_and_overflow_actions_change_only_the_view(viewer, tmp_path, monkeypatch):
+def test_save_data_runs_the_newest_offer_and_moves_the_toolbar_only_as_it_comes_and_goes(viewer, monkeypatch):
+    viewer.show()
+    saved, arranged = [], []
+    arrange = viewer._arrange_toolbar
+    monkeypatch.setattr(viewer, "_arrange_toolbar", lambda: (arranged.append(True), arrange()))
+
+    # Every image shown offers Save data again, each time with its own way to save.
+    viewer.offer_data_save(lambda: saved.append("first"))
+    viewer.offer_data_save(lambda: saved.append("second"))
+    assert viewer.save_data_button.isVisible() and len(arranged) == 1
+    viewer.save_data_button.click()
+    assert saved == ["second"]
+
+    viewer.offer_data_save(None)
+    viewer.offer_data_save(None)
+    assert not viewer.save_data_button.isVisible() and len(arranged) == 2
+
+
+def test_fit_and_snapshot_actions_change_only_the_view(viewer, tmp_path, monkeypatch):
     image = np.arange(3 * 5, dtype=float).reshape(3, 5)
     viewer.set_image(image)
     viewer.resize(400, 300)
@@ -114,18 +135,20 @@ def test_fit_and_overflow_actions_change_only_the_view(viewer, tmp_path, monkeyp
     assert x_range[0] <= 0.0 and x_range[1] >= 5.0
     assert y_range[0] <= 0.0 and y_range[1] >= 3.0
 
-    # Copy and Save are reached through the More menu; both still export the rendered view.
+    # A picture of the view is copied or saved from the Snapshot menu. Save data is for a
+    # calculated image, which this is not.
     viewer.show()
-    viewer._more_button.click()
-    assert viewer._more_menu.isVisible()
-    copy_action, save_action = viewer._more_menu.actions()
+    assert not viewer.save_data_button.isVisible()
+    viewer._snapshot_button.click()
+    assert viewer._snapshot_menu.isVisible()
+    copy_action, save_action = viewer._snapshot_menu.actions()
     QApplication.clipboard().clear()
     copy_action.trigger()
     assert not QApplication.clipboard().pixmap().isNull()
     target = tmp_path / "view.png"
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_args, **_kwargs: (str(target), ""))
     save_action.trigger()
-    viewer._more_menu.hide()
+    viewer._snapshot_menu.hide()
     assert target.read_bytes().startswith(b"\x89PNG")
     assert viewer.source_array is image
 
@@ -253,6 +276,50 @@ def test_folder_polling_only_rebuilds_and_publishes_when_contents_change(qapp, t
         tab.close()
 
 
+def test_filter_that_leaves_images_out_marks_its_field_and_clears(qapp, tmp_path):
+    tab = ImageBrowserApp(DummyParentApp())
+    tab.show()
+    try:
+        for name in ("scan_saxs.tif", "scan_waxs.tif", "dark_waxs.tif"):
+            (tmp_path / name).touch()
+        tab.folder_path_input.setText(str(tmp_path))
+        tab._refresh_folder_browser(force=True)
+        count = tab.folder_contents_count_label
+
+        def names():
+            return [tab.folder_files_list.item(row).text() for row in range(tab.folder_files_list.count())]
+
+        def marked():
+            return bool(tab.pattern_input.property("sciview_filtering"))
+
+        everything = count.text()
+        assert len(names()) == 3 and not tab.filter_clear_action.isVisible() and not marked()
+        assert tab.add_all_folder_button.isEnabled()
+
+        # Typed into the field, a filter that leaves images out marks the field and is counted.
+        QTest.keyClicks(tab.pattern_input, "waxs")
+        assert names() == ["dark_waxs.tif", "scan_waxs.tif"]
+        assert count.text() == tr("image_browser.folder.count.filtered", shown=2, total=3)
+        assert tab.filter_clear_action.isVisible() and marked()
+        # Escape in the field clears it, as the field's button does.
+        QTest.keyClick(tab.pattern_input, Qt.Key.Key_Escape)
+        assert tab.pattern_input.text() == "" and len(names()) == 3 and count.text() == everything
+        assert not tab.filter_clear_action.isVisible() and not marked()
+        # A filter that leaves nothing out is neither marked nor counted; one that leaves all out
+        # leaves Batch nothing to add.
+        QTest.keyClicks(tab.pattern_input, "tif")
+        assert count.text() == everything and not marked()
+        tab.pattern_input.selectAll()
+        QTest.keyClicks(tab.pattern_input, "raw")
+        assert names() == [] and not tab.add_all_folder_button.isEnabled() and marked()
+        assert count.text() == tr("image_browser.folder.count.filtered", shown=0, total=3)
+        tab.filter_clear_action.trigger()
+        assert len(names()) == 3 and count.text() == everything and tab.add_all_folder_button.isEnabled()
+        assert not marked()
+    finally:
+        tab.close()
+
+
 def test_browser_pin_compare_and_export_workflow(qapp, tmp_path, monkeypatch):
     from PIL import Image
 
@@ -280,14 +347,37 @@ def test_browser_pin_compare_and_export_workflow(qapp, tmp_path, monkeypatch):
         tab.pattern_input.setText("*.tif*")
         tab._refresh_folder_browser(force=True)
         qapp.processEvents()
-        item = tab.folder_files_list.item(0)
-        item_rect = tab.folder_files_list.visualItemRect(item)
-        QTest.mouseClick(
-            tab.folder_files_list.viewport(),
-            Qt.MouseButton.LeftButton,
-            pos=QPoint(item_rect.left() + 10, item_rect.center().y()),
+        files, viewport = tab.folder_files_list, tab.folder_files_list.viewport()
+        item_rect = files.visualItemRect(files.item(0))
+        on_icon = QPoint(item_rect.left() + 10, item_rect.center().y())
+        on_name = QPoint(item_rect.left() + 100, item_rect.center().y())
+
+        def icon(row):
+            return files.item(row).icon().cacheKey()
+
+        file_icon, pin_offer, reference_icon, unpin_offer, displayed_icon = (
+            shown.cacheKey() for shown in (
+                tab._file_icon, tab._pin_icon, tab._reference_icon, tab._unpin_icon, tab._displayed_icon,
+            )
         )
+        assert len({file_icon, pin_offer, reference_icon, unpin_offer, displayed_icon}) == 5
+        # The pointer on a row's icon offers to pin the image, and pins nothing.
+        QTest.mouseMove(viewport, on_icon)
+        assert icon(0) == pin_offer and files.item(0).toolTip() == tr("image_browser.compare.pin_slot.tooltip")
+        assert tab.session_manager.collection.pinned_path is None
+        QTest.mouseMove(viewport, on_name)
+        assert icon(0) == file_icon and files.item(0).toolTip() == "a-reference.tif"
+        QTest.mouseClick(viewport, Qt.MouseButton.LeftButton, pos=on_icon)
         assert tab.session_manager.collection.pinned_path == reference_path
+        # The pinned row shows that it is the reference; under the pointer its icon offers to unpin it.
+        QTest.mouseMove(viewport, on_name)
+        assert icon(0) == reference_icon
+        assert tr("image_browser.compare.reference_row.tooltip") in files.item(0).toolTip()
+        QTest.mouseMove(viewport, on_icon)
+        assert icon(0) == unpin_offer and files.item(0).toolTip() == tr("image_browser.compare.unpin_slot.tooltip")
+        assert tab.session_manager.collection.pinned_path == reference_path
+        QTest.mouseMove(viewport, on_name)
+        assert not tab.image_viewer.save_data_button.isVisible()
         # The pinned file carries one title, as the current row and as the resting view.
         tab.folder_files_list.setCurrentRow(0)
         pinned_title = tab.image_viewer._title_text
@@ -299,6 +389,13 @@ def test_browser_pin_compare_and_export_workflow(qapp, tmp_path, monkeypatch):
 
         select_exploration_task(tab, "difference")
         assert np.array_equal(tab.image_viewer.source_array, reference - current)
+        # The row of the image on the canvas has the eye and bold text, and its name is as it is.
+        option = QStyleOptionViewItem()
+        files.itemDelegate().initStyleOption(option, files.model().index(1, 0))
+        assert icon(1) == displayed_icon and option.text == "b-current.tif" and option.font.bold()
+        assert icon(0) == reference_icon
+        # A calculated image can be saved as data, beside the picture of the view.
+        assert tab.image_viewer.save_data_button.isVisible() and tab.image_viewer._snapshot_button.isVisible()
         # Auto runs on mode entry: diverging map and symmetric robust limits.
         assert tab.image_viewer.display_levels == pytest.approx((-5.0, 5.0))
         assert tab.image_viewer._colormap_name == "coolwarm"
@@ -311,6 +408,9 @@ def test_browser_pin_compare_and_export_workflow(qapp, tmp_path, monkeypatch):
         tab.comparison_parameter_slider.setValue(25)
         assert tab.image_viewer.source_array is current
         assert tab.image_viewer._comparison_reference_item.opacity() == pytest.approx(0.75)
+        # The title follows the slider: each image with its share of the fade.
+        reference_line, current_line = tab.image_viewer._title_text.splitlines()
+        assert reference_line.endswith("75%") and current_line.endswith("25%")
         viewport = tab.image_viewer._graphics.viewport()
         image_position = tab.image_viewer.image_to_widget(QPointF(1.0, 1.0)).toPoint()
         wheel_position = viewport.mapFrom(tab.image_viewer, image_position)
@@ -359,6 +459,7 @@ def test_browser_pin_compare_and_export_workflow(qapp, tmp_path, monkeypatch):
             np.concatenate((reference[:, :2], current[:, 2:]), axis=1),
         )
         divider = tab.image_viewer._overlays["comparison-divider"][0]
+        pin, eye = (tab.image_viewer._overlays[key][0] for key in ("comparison-reference", "comparison-current"))
         divider.setValue(1.0)
         assert tab.session_manager.collection.split_fraction == pytest.approx(0.25)
         assert np.array_equal(
@@ -367,6 +468,14 @@ def test_browser_pin_compare_and_export_workflow(qapp, tmp_path, monkeypatch):
         )
         # Dragging must keep the same line item, or the mouse grab is lost.
         assert tab.image_viewer._overlays["comparison-divider"][0] is divider
+        # The file list's pin and eye mark the two sides: they follow the divider, the pin to its
+        # left, at their size in the list whatever the zoom, and say on hover what each side is.
+        assert tab.image_viewer._overlays["comparison-reference"][0] is pin
+        assert pin.pos() == eye.pos() == QPointF(1.0, 0.0)
+        assert pin.boundingRect().right() == eye.boundingRect().left() == 0
+        assert eye.boundingRect().width() <= tab.folder_files_list.iconSize().width() + 4
+        assert pin.flags() & eye.flags() & QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations
+        assert (pin.toolTip(), eye.toolTip()) == ("Reference", "Current")
 
         select_exploration_task(tab, "difference")
         tab.cmap_selector.setCurrentText("RdYlBu")
@@ -380,12 +489,20 @@ def test_browser_pin_compare_and_export_workflow(qapp, tmp_path, monkeypatch):
         assert tab.image_viewer._colormap_name == "RdYlBu"
         assert tab.display_settings["vmin"] == -2
         assert tab.display_settings["cmap"] == shared_cmap
+        # A weight may pass 100%, and have a fraction.
+        tab.comparison_weight_spin.selectAll()
+        QTest.keyClicks(tab.comparison_weight_spin, "150")
+        QTest.keyClick(tab.comparison_weight_spin, Qt.Key.Key_Return)
+        np.testing.assert_array_equal(tab.image_viewer.source_array, reference - current * 1.5)
+        assert tab.image_viewer._title_text.endswith("150%")
+        tab.comparison_weight_spin.setValue(12.5)
+        np.testing.assert_array_equal(tab.image_viewer.source_array, reference - current * 0.125)
         tab.comparison_weight_spin.setValue(50)
         np.testing.assert_array_equal(
             tab.image_viewer.source_array,
             reference - current * 0.5,
         )
-        tab.save_calculated_button.click()
+        tab.image_viewer.save_data_button.click()
         assert requests[0]["start_dir"] == str(tmp_path)
         with Image.open(tmp_path / "difference.tiff") as image:
             np.testing.assert_allclose(np.asarray(image), reference - 0.5 * current)
@@ -405,6 +522,7 @@ def test_browser_pin_compare_and_export_workflow(qapp, tmp_path, monkeypatch):
         # Browse returns to hold-to-compare and clears the calculation.
         select_exploration_task(tab, "browse")
         assert tab.image_viewer.source_array is reference
+        assert not tab.image_viewer.save_data_button.isVisible()
 
         incompatible = np.ones((3, 4), dtype=float)
         incompatible_path = str(tmp_path / "c-incompatible.tif")
@@ -489,6 +607,13 @@ def test_cross_tab_image_and_display_settings_follow_shared_state(qapp):
         assert other_tab.vmin_input.text() == "3.0"
         assert other_tab.vmax_input.text() == "123.0"
         assert other_tab.cmap_selector.currentText() == "viridis"
+        # The other tabs redraw their plots for a colormap, and not for a step of a color limit.
+        assert source.plot_restyles == 1
+        calibration_tab.image_viewer._histogram.setLevels(5.0, 50.0)
+        calibration_tab.vmax_input.setText("60")
+        calibration_tab.vmax_input.editingFinished.emit()
+        assert (app.display_settings["vmin"], app.display_settings["vmax"]) == (5.0, 60.0)
+        assert source.plot_restyles == 1
     finally:
         app.close()
 
@@ -497,6 +622,10 @@ class DummyImageTab(QWidget):
     def __init__(self):
         super().__init__()
         self.image_data = None
+        self.plot_restyles = 0
 
     def update_plot(self):
         pass
+
+    def on_plot_style_changed(self):
+        self.plot_restyles += 1

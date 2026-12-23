@@ -10,7 +10,7 @@ from PyQt6.QtWidgets import QComboBox
 from sciview.interfaces.stable_qt.widgets.image_viewer import ImageViewer
 
 _GRADIENT_STOPS = 16
-_PREVIEW_SIZE = QSize(64, 14)
+_PREVIEW_SIZE = QSize(44, 14)
 
 
 def show_colormap_previews(combo: QComboBox) -> None:

@@ -17,6 +17,10 @@ The main goal is a single-source, predictable UI system that stays maintainable 
 - Keep controls compact, discoverable, and accessible; omit incidental technical detail.
 - Focus guidance on the main workflow and meaningful decisions, not self-explanatory secondary controls.
 - Preserve precision where it affects scientific interpretation, reproducibility, or results.
+- Icons come from [Tabler Icons](https://tabler.io/icons) or are derived from that family: outline
+  style on the 24-by-24 grid with a 1.5 px stroke (not Tabler's 2 px default), stored as SVG in
+  `theme/assets`. A filled form marks a state, an outline an action. Each icon names its upstream
+  symbol in an SVG comment and is listed in the folder's `THIRD_PARTY_LICENSES.txt`.
 
 Text scaling and high contrast use `FONTS.scale_pct`, the `AppStyle` palette,
 and the shared runtime refresh path. These session-only UI settings do not
@@ -43,24 +47,34 @@ Comparison operations are pure backend functions, and the browser only maps
 their results into the existing viewer. This keeps the collection and
 comparison state reusable by later playback and cross-tab workflows.
 
-Navigation and comparison have separate rows: the timeline selects frames;
-the comparison row changes how A and B combine. The pinned reference is A and
-the current row is B; the file list marks both rows, and every comparison
-control and title uses the same letters. Each operation shows only its own
-adjustment, named by what it changes: the fade has a slider running from A to
-B, A + B and A − B have a numeric weight on B that commits on Enter, an arrow
-step, or a wheel notch, and Split is adjusted by dragging the divider on the
-canvas. The weight is a percentage in both the field and the title. Play
-retains the operation and weight; adjusting or typing the weight pauses
-playback.
+Navigation and comparison have separate rows. The file list selects the
+image, by pointer or arrow keys; under it stand Play, the speed button, Repeat
+and the image's place among the files that Play steps through ("6 / 12").
+There is no horizontal timeline. The speed button steps through slow, medium
+and fast, and never states a frame rate. The comparison row (Split, Fade, Add,
+Subtract) changes how the reference and the current image combine; every
+comparison control and title uses these two words. The reference is the pinned
+image and is the first row of the list in any folder; the current image is the
+row that is selected. A row's leading icon says what the row is: a filled pin
+for the reference, an eye for the image on the canvas, a file icon otherwise;
+under the pointer it offers to pin or unpin. Each operation shows only its own
+adjustment: Fade has a slider running from the reference to the current
+image, Add and Subtract have a numeric weight on the current image that
+commits on Enter, an arrow step, or a wheel notch, and Split is adjusted by
+dragging the divider on the canvas, where the same pin and eye mark the two
+sides. The weight is a percentage in both the field and the title, of any
+amount of zero or more. Play retains the operation and weight; adjusting or
+typing the weight pauses playback.
 
-With no operation active, the pinned image A is the resting view. Holding a
-file or Space reveals B; releasing restores A. The comparison row states this
-while it applies. Playback and seeking instead keep the selected frame visible
-when paused. A subsequent file hold restores the pinned resting view.
+With no operation active, the reference is the resting view. Holding a
+file or Space reveals that file; releasing restores the reference. The comparison row states this
+while it applies. Playback and the arrow keys instead keep the selected frame visible
+when paused. So does coming back from another tab: the other tabs were given
+the file that is looked at, and that file is on screen with its row marked.
+A subsequent file hold restores the pinned resting view.
 
 `ImageCollection.selected_paths` stores paths in displayed sort order without
-loading arrays. Two or more selected files constrain playback and seeking;
+loading arrays. Two or more selected files constrain playback and the arrow keys;
 otherwise navigation uses the folder. Unmodified Up/Down preserves and
 navigates within a multi-selection; Ctrl/Shift retains native selection
 editing. Folder refresh retains surviving selections in the new order.
@@ -75,26 +89,32 @@ queueing reads or skipping unloaded frames. Pinned data remains retained
 independently of the cache. An incompatible comparison frame pauses playback
 with an explicit error rather than silently playing a raw frame. If the
 reference itself is included in a calculated sequence, the same formula is
-applied to it (for example, A − A is zero at 100% weight).
+applied to it (for example, the reference minus itself is zero at 100% weight).
 Closing or replacing a browser cancels pending requests without waiting on
 the UI thread. An in-flight read remains owned by the application until it
 finishes; window shutdown is deferred while the event loop stays responsive.
 
-Calculated comparison views (A → B, A + B, A − B) keep their own colormap,
+Calculated comparison views (Fade, Add, Subtract) keep their own colormap,
 scale, and limits in `ImageCollection.comparison_displays`. While one is
 active, the toolbox Color/Scale/Min/Max controls and the viewer Auto button
 edit that view instead of the shared display settings, so a signed difference
 never changes the colors used by other tabs. Auto runs when a calculated view
-is entered; for A − B it keeps or selects a diverging colormap and sets
-zero-centered limits. Save exports the active calculated view, including
-during playback, as a 32-bit float TIFF with negative values preserved.
+is entered; for Subtract it keeps or selects a diverging colormap and sets
+zero-centered limits. While a calculated view is shown, **Save data** stands
+in the viewer toolbar beside **Snapshot**: it writes the calculated numbers,
+including during playback, as a 32-bit float TIFF with negative values
+preserved, where Snapshot copies or saves a picture of the view.
 Suggested names shorten filenames by length, without interpreting their
 structure. The TIFF description records the formula and both source paths.
 
+A name filter that leaves images of the folder out tints its field, and the
+list is counted against the folder ("3 of 12 images"). A button in the field,
+or Escape, clears it.
+
 ## Waterfall Results
 
-Select multiple local images in Image Browser and choose **Waterfall** to process
-them with the current Reduction settings. The inserted curve figure keeps the
+A Waterfall is started from the Notebook: its images are chosen in Image Browser
+and processed with the current Reduction settings. The inserted curve figure keeps the
 request that produced its curves (ordered files, operation, parameters, and
 detached calibration and mask copies) as its applied settings. **Update applies
 the choices shown in that figure and nothing else.** Its Processing section
@@ -187,7 +207,7 @@ writing caret or figure selection. Milkdown's native sticky
 formatting bar exposes headings, marks, lists, links, and content insertion;
 Markdown shortcuts, slash commands, and block handles remain available.
 
-Image Browser's Waterfall action processes the ordered selected measurements
+A new Waterfall processes the ordered selected measurements
 and inserts the completed result directly into the active Notebook, without
 opening a separate plot explorer. Progress and Cancel for every calculation,
 a new Waterfall or a figure's Update, appear above the document, together with
@@ -370,7 +390,9 @@ translated.
 - Responsibility: non-theme defaults such as window sizing, splitter ratios, image display defaults, viewer behavior defaults.
 - Key point: this layer provides app defaults, not per-widget styling rules.
 - Viewer tool actions and group order are declared by `VIEWER_TOOLBAR_ACTIONS` and `VIEWER_TOOLBAR_GROUPS` in `viewer_config.py`. New tools need an action, icon mapping, group membership, and behavior connection; layout placement is derived from the group configuration.
-- The image viewer's rarely used commands (`VIEWER_OVERFLOW_ACTIONS`: copy and save the rendered view) live in the More menu. A group marked `fixed` stays beside the scrolling tools, so More remains reachable in a narrow viewer. Overlay toggles take a visible/hidden icon pair from `VIEWER_OVERLAY_ICON_FILES`. The display controls follow Auto directly, with Max above Min to match the colorbar.
+- The groups are navigation, overlays, display and output, set apart by spacing and not by rules. The display group holds the tab's color controls: Color above Scale, then Max above Min to match the colorbar, then Auto, which sets those limits. The output group holds **Save data**, which a tab offers through `ImageViewer.offer_data_save` while the viewer shows data it calculated, and **Snapshot**, whose menu (`VIEWER_SNAPSHOT_ACTIONS`) copies or saves a picture of the view. Overlay toggles take a visible/hidden icon pair from `VIEWER_OVERLAY_ICON_FILES`.
+- The groups stand in one row where the viewer is wide enough for all of them. In a narrower viewer the display group takes a second row; only a viewer narrower than either row scrolls.
+- A tab publishes only the display settings that changed. The main window redraws the other tabs' plots for a colormap or a scale, not for a step of a color limit.
 
 1. Design-system and style engine layer
 

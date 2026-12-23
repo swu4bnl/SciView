@@ -136,25 +136,32 @@ def test_difference_subtracts_selected_image_percentage():
 
     np.testing.assert_array_equal(result, np.array([[0.0, 1.5]]))
     with pytest.raises(ValueError):
-        collection.set_subtract_b_percentage(101)
+        collection.set_subtract_b_percentage(-1)
 
 
-def test_add_percentage_is_bounded_integer():
+def test_weight_is_any_amount_of_zero_or_more():
     collection = ImageCollection()
 
-    collection.set_add_b_percentage(35)
-    assert collection.add_b_percentage == 35
-    for value in (-1, 101, 25.5, True):
+    for value in (35, 0, 12.5, 250):
+        collection.set_add_b_percentage(value)
+        assert collection.add_b_percentage == value
+    for value in (-1, np.nan, np.inf, True, "50"):
         with pytest.raises(ValueError):
             collection.set_add_b_percentage(value)
+    assert collection.add_b_percentage == 250
 
-    with pytest.raises(ValueError):
+    # A background scaled up before it is subtracted.
+    np.testing.assert_array_equal(
         compare_image_arrays(
-            np.ones((1, 1)),
-            np.ones((1, 1)),
-            ComparisonMode.ADD,
-            current_weight=1.1,
-        )
+            np.array([[10.0, 4.0]]), np.array([[2.0, 4.0]]), ComparisonMode.DIFFERENCE, current_weight=1.5,
+        ),
+        np.array([[7.0, -2.0]]),
+    )
+    for weight in (-0.1, np.nan):
+        with pytest.raises(ValueError):
+            compare_image_arrays(
+                np.ones((1, 1)), np.ones((1, 1)), ComparisonMode.ADD, current_weight=weight,
+            )
 
 
 def test_calculated_comparison_filename_mirrors_operation_without_parsing():
@@ -169,6 +176,10 @@ def test_calculated_comparison_filename_mirrors_operation_without_parsing():
     )
     assert collection.comparison_formula() == "A - B*0.80"
     assert "minus" in collection.suggest_comparison_filename("ref.tiff", "cur.tif")
+    # The record of a calculation keeps the weight it was made with.
+    collection.set_subtract_b_percentage(112.5)
+    assert collection.comparison_formula() == "A - B*1.125"
+    assert collection.suggest_comparison_filename("ref.tiff", "cur.tif") == "ref_minus_cur_x1.125.tiff"
 
     collection.comparison_mode = ComparisonMode.OPACITY
     collection.set_opacity(0.3)

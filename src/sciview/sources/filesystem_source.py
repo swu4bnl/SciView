@@ -29,6 +29,8 @@ class FolderListing:
     directory: Path
     file_names: tuple[str, ...]
     subfolder_names: tuple[str, ...]
+    # Files of the allowed kinds that the name filter left out.
+    filtered_out: int = 0
 
     @property
     def files(self) -> tuple[Path, ...]:
@@ -72,6 +74,7 @@ def list_folder(
 
     files: list[tuple[os.DirEntry, str]] = []
     subfolders: list[str] = []
+    filtered_out = 0
     with os.scandir(folder) as entries:
         for entry in entries:
             if entry.is_dir():
@@ -84,8 +87,10 @@ def list_folder(
                 continue
             if filter_glob is not None:
                 if not filter_glob.match(lowered):
+                    filtered_out += 1
                     continue
             elif filter_text and filter_text not in lowered:
+                filtered_out += 1
                 continue
             files.append((entry, lowered))
 
@@ -98,6 +103,7 @@ def list_folder(
         directory=folder,
         file_names=tuple(entry.name for entry, _ in files),
         subfolder_names=tuple(subfolders),
+        filtered_out=filtered_out,
     )
 
 

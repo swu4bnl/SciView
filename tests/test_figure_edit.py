@@ -241,9 +241,9 @@ def test_reduction_batch_and_a_notebook_figure_give_the_same_curves(shell, tmp_p
     np.testing.assert_array_equal(cropped.x, full.x[inside])
     np.testing.assert_array_equal(cropped.y, full.y[inside])
 
-    # Image Browser's own Waterfall button: the images are already selected, so Reduction is next.
+    # A Waterfall of the images already selected in Image Browser: Reduction is next.
     shell.window.show_processing_tab("image_browser")
-    shell.browser.waterfall_button.click()
+    shell.window.new_waterfall()
     assert shell.edit.isVisible() and shell.window.tab_widget.currentWidget() is shell.reduction
     assert shell.edit.action.text() == tr("notebook.edit_add")
     assert not shell.document.objects

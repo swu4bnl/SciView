@@ -266,7 +266,9 @@ class BaseImageTab(QWidget):
         self.display_settings.update(kwargs)
 
         if hasattr(self.parent_app, 'publish_shared_display_settings'):
-            self.parent_app.publish_shared_display_settings(self.display_settings, source_tab=self)
+            # Only what changed: the other tabs redraw their plots for a colormap or a scale,
+            # not for every step of a color limit.
+            self.parent_app.publish_shared_display_settings(kwargs, source_tab=self)
             self._apply_display_settings_to_viewer()
         elif hasattr(self.parent_app, 'update_all_displays'):
             self.parent_app.update_all_displays()
@@ -361,25 +363,27 @@ class BaseImageTab(QWidget):
 
     def _on_viewer_levels_changed(self, vmin: float, vmax: float):
         """Handle vmin/vmax changes made with the PyQtGraph histogram handles."""
-        self.display_settings.update(vmin=float(vmin), vmax=float(vmax))
+        levels = {'vmin': float(vmin), 'vmax': float(vmax)}
+        self.display_settings.update(levels)
         self.sync_display_controls()
         if hasattr(self.parent_app, 'publish_shared_display_settings'):
-            self.parent_app.publish_shared_display_settings(self.display_settings, source_tab=self)
+            self.parent_app.publish_shared_display_settings(levels, source_tab=self)
 
     def _on_viewer_colormap_changed(self, cmap: str):
         """Handle colormap changes made inside the PyQtGraph viewer toolbar."""
         self.display_settings.update(cmap=cmap)
         self.sync_display_controls()
         if hasattr(self.parent_app, 'publish_shared_display_settings'):
-            self.parent_app.publish_shared_display_settings(self.display_settings, source_tab=self)
+            self.parent_app.publish_shared_display_settings({'cmap': cmap}, source_tab=self)
 
     def _on_overlay_visibility_changed(self) -> None:
-        self.display_settings.update(
-            show_beam_center=self.image_viewer.beam_center_overlay_button.isChecked(),
-            show_mask=self.image_viewer.mask_overlay_button.isChecked(),
-        )
+        overlays = {
+            'show_beam_center': self.image_viewer.beam_center_overlay_button.isChecked(),
+            'show_mask': self.image_viewer.mask_overlay_button.isChecked(),
+        }
+        self.display_settings.update(overlays)
         if hasattr(self.parent_app, 'publish_shared_display_settings'):
-            self.parent_app.publish_shared_display_settings(self.display_settings, source_tab=self)
+            self.parent_app.publish_shared_display_settings(overlays, source_tab=self)
         self._refresh_shared_image_overlays()
 
     def _apply_display_settings_to_viewer(self) -> None:
@@ -429,41 +433,18 @@ class BaseImageTab(QWidget):
         display_layout.setContentsMargins(0, 0, 0, 0)
         display_layout.setSpacing(AppStyle.LAYOUT['toolbar_spacing'])
 
-        # Limits lead, beside the viewer's Auto button that sets them; Max sits
-        # above Min like the colorbar. Colormap and scale form the second stack.
-        limit_columns, style_columns = (0, 1), (3, 4)
+        # Colormap and scale lead. The limits follow, Max above Min like the color bar, and end
+        # beside the viewer's Auto button that sets them. Each label stands against its field.
+        style_columns, limit_columns = (0, 1), (3, 4)
         display_layout.setColumnMinimumWidth(2, AppStyle.LAYOUT['toolbar_spacing'])
-
-        vmax_label = QLabel(tr('base_image.max'))
-        vmax_label.setToolTip(tr('base_image.color_map_maximum'))
-        display_layout.addWidget(vmax_label, 0, limit_columns[0])
-        self.vmax_input = QLineEdit(str(self.display_settings['vmax']))
-        self.vmax_input.setProperty("sciview_input_width", "compact_input_min_width")
-        self.vmax_input.setMinimumWidth(AppStyle.compact_input_min_width())
-        self.vmax_input.setAccessibleName(tr('base_image.color_maximum'))
-        self.vmax_input.setToolTip(tr('base_image.color_map_maximum'))
-        self.vmax_input.editingFinished.connect(self._on_vmax_changed)
-        self.vmax_input.editingFinished.connect(self._show_leading_limit_digits)
-        display_layout.addWidget(self.vmax_input, 0, limit_columns[1])
-
-        vmin_label = QLabel(tr('base_image.min'))
-        vmin_label.setToolTip(tr('base_image.color_map_minimum'))
-        display_layout.addWidget(vmin_label, 1, limit_columns[0])
-        self.vmin_input = QLineEdit(str(self.display_settings['vmin']))
-        self.vmin_input.setProperty("sciview_input_width", "compact_input_min_width")
-        self.vmin_input.setMinimumWidth(AppStyle.compact_input_min_width())
-        self.vmin_input.setAccessibleName(tr('base_image.color_minimum'))
-        self.vmin_input.setToolTip(tr('base_image.color_map_minimum'))
-        self.vmin_input.editingFinished.connect(self._on_vmin_changed)
-        self.vmin_input.editingFinished.connect(self._show_leading_limit_digits)
-        display_layout.addWidget(self.vmin_input, 1, limit_columns[1])
+        beside_field = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
 
         color_label = QLabel(tr('base_image.color'))
         color_label.setToolTip(tr('base_image.colormap'))
-        display_layout.addWidget(color_label, 0, style_columns[0])
+        display_layout.addWidget(color_label, 0, style_columns[0], beside_field)
         self.cmap_selector = QComboBox()
-        self.cmap_selector.setProperty("sciview_input_width", "wide_input_min_width")
-        self.cmap_selector.setMinimumWidth(AppStyle.wide_input_min_width())
+        self.cmap_selector.setProperty("sciview_input_width", "colormap_min_width")
+        self.cmap_selector.setMinimumWidth(AppStyle.control_px(AppStyle.FORM_UI['colormap_min_width']))
         self.cmap_selector.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.cmap_selector.setAccessibleName(tr('base_image.colormap'))
         self.cmap_selector.setToolTip(tr('base_image.colormap'))
@@ -475,7 +456,7 @@ class BaseImageTab(QWidget):
 
         scale_label = QLabel(tr('base_image.scale'))
         scale_label.setToolTip(tr('base_image.intensity_scale_linear_or_log'))
-        display_layout.addWidget(scale_label, 1, style_columns[0])
+        display_layout.addWidget(scale_label, 1, style_columns[0], beside_field)
         self.img_scale_combo = QComboBox()
         self.img_scale_combo.setProperty("sciview_input_width", "compact_input_min_width")
         self.img_scale_combo.setMinimumWidth(AppStyle.compact_input_min_width())
@@ -488,12 +469,37 @@ class BaseImageTab(QWidget):
         self.img_scale_combo.currentTextChanged.connect(self._on_scale_changed)
         display_layout.addWidget(self.img_scale_combo, 1, style_columns[1])
 
+        vmax_label = QLabel(tr('base_image.max'))
+        vmax_label.setToolTip(tr('base_image.color_map_maximum'))
+        display_layout.addWidget(vmax_label, 0, limit_columns[0], beside_field)
+        self.vmax_input = QLineEdit(str(self.display_settings['vmax']))
+        self.vmax_input.setProperty("sciview_input_width", "compact_input_min_width")
+        self.vmax_input.setMinimumWidth(AppStyle.compact_input_min_width())
+        self.vmax_input.setAccessibleName(tr('base_image.color_maximum'))
+        self.vmax_input.setToolTip(tr('base_image.color_map_maximum'))
+        self.vmax_input.editingFinished.connect(self._on_vmax_changed)
+        self.vmax_input.editingFinished.connect(self._show_leading_limit_digits)
+        display_layout.addWidget(self.vmax_input, 0, limit_columns[1])
+
+        vmin_label = QLabel(tr('base_image.min'))
+        vmin_label.setToolTip(tr('base_image.color_map_minimum'))
+        display_layout.addWidget(vmin_label, 1, limit_columns[0], beside_field)
+        self.vmin_input = QLineEdit(str(self.display_settings['vmin']))
+        self.vmin_input.setProperty("sciview_input_width", "compact_input_min_width")
+        self.vmin_input.setMinimumWidth(AppStyle.compact_input_min_width())
+        self.vmin_input.setAccessibleName(tr('base_image.color_minimum'))
+        self.vmin_input.setToolTip(tr('base_image.color_map_minimum'))
+        self.vmin_input.editingFinished.connect(self._on_vmin_changed)
+        self.vmin_input.editingFinished.connect(self._show_leading_limit_digits)
+        display_layout.addWidget(self.vmin_input, 1, limit_columns[1])
+
         for column in (limit_columns[1], style_columns[1]):
             display_layout.setColumnStretch(column, 1)
         for control in (self.cmap_selector, self.img_scale_combo, self.vmin_input, self.vmax_input):
             control.setProperty("sciview_display_control", True)
             apply_input_style(control)
-            control.setFixedHeight(AppStyle.toolbar_text_button_height())
+            # As tall as a symbol button, which follows the text size.
+            control.setFixedHeight(AppStyle.toolbar_symbol_button_size().height())
         self._show_leading_limit_digits()
         self.image_viewer.set_display_controls(display_controls)
 

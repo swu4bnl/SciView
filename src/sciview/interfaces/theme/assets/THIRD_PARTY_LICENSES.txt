@@ -13,12 +13,28 @@ with the stroke width adapted to this folder's 1.5 grid.
 Files that carry the upstream "icon-tabler" class are unmodified apart from
 the stroke width. These files name the upstream symbol in an SVG comment:
 
-  viewer_fit.svg                    aspect-ratio
-  viewer_beam_center_visible.svg    eye       (composite, see Iconoir below)
-  viewer_beam_center_hidden.svg     eye-off   (composite, see Iconoir below)
-  viewer_mask_visible.svg           eye       (composite, see Iconoir below)
-  viewer_mask_hidden.svg            eye-off   (composite, see Iconoir below)
-  status_reference_a.svg            pin       (composite with a letter A)
+  viewer_fit.svg                    square, aspect-ratio (corner marks)
+  viewer_beam_center_visible.svg    square    (frame; object, see Iconoir below)
+  viewer_beam_center_hidden.svg     square    (frame, struck out; object, see Iconoir below)
+  viewer_mask_visible.svg           square    (frame; object, see Iconoir below)
+  viewer_mask_hidden.svg            square    (frame, struck out; object, see Iconoir below)
+  status_reference.svg              pinned    (head filled)
+  status_displayed.svg              eye
+  tool_pin.svg                      pin
+  tool_unpin.svg                    pinned-off
+  list_file.svg                     file
+  list_folder.svg                   folder
+  tool_folder_up.svg                folder-up
+  tool_folder_open.svg              folder-open
+  viewer_snapshot.svg               camera
+  viewer_save_snapshot.svg          photo-down
+  tool_compare_split.svg            photo-compare
+  tool_compare_fade.svg             photo, photo-compare (right half in dots)
+  tool_compare_add.svg              photo-plus
+  tool_compare_subtract.svg         photo-minus
+  tool_speed_slow.svg               walk
+  tool_speed_medium.svg             run
+  tool_speed_fast.svg               run       (moved forward, lines of speed added)
 
 MIT License
 
@@ -45,8 +61,8 @@ SOFTWARE.
 Iconoir (https://iconoir.com, https://github.com/iconoir-icons/iconoir)
 -----------------------------------------------------------------------
 
-The four composite overlay icons listed above also contain, reduced, the
-beam-center glyph of tab_calibration.svg and the mask glyph of
+The four overlay icons listed above hold, inside the Tabler frame, the
+beam-center diamond of tab_calibration.svg and the masked disc of
 tab_mask_editing.svg. Those two glyphs come from the Iconoir set (keyframe
 and mask-square).
 

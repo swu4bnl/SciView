@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-  <!-- Composite: the mask glyph of tab_mask_editing.svg (Iconoir, MIT), reduced, with the Tabler Icons "eye" symbol (MIT). Strokes are scaled back to the 1.5 grid. -->
-  <g transform="translate(-0.9 -0.9) scale(0.7)" stroke-width="2.15"><path d="M21 3.6V20.4C21 20.7314 20.7314 21 20.4 21H3.6C3.26863 21 3 20.7314 3 20.4V3.6C3 3.26863 3.26863 3 3.6 3H20.4C20.7314 3 21 3.26863 21 3.6Z" /><path d="M10 17.6586C10.6256 17.8797 11.2987 18 12 18C15.3137 18 18 15.3137 18 12C18 9.38756 16.3304 7.16508 14 6.34141M10 17.6586C7.66962 16.8349 6 14.6124 6 12C6 8.68629 8.68629 6 12 6C12.7013 6 13.3744 6.12031 14 6.34141M10 17.6586L14 6.34141" /></g>
-  <g transform="translate(17.5 18.5) scale(0.58) translate(-12 -12)" stroke-width="2.6"><path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0" /><path d="M21 12c-2.4 4 -5.4 6 -9 6c-3.6 0 -6.6 -2 -9 -6c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6" /></g>
+  <!-- One of the viewer toolbar family: an object inside the square frame of Tabler Icons "square" (MIT); the masked disc follows tab_mask_editing.svg (Iconoir, MIT). -->
+  <path d="M3 5a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14" />
+  <path d="M10 17.660a6 6 0 0 0 4 -11.320a6 6 0 0 0 -4 11.320l4 -11.320" />
 </svg>

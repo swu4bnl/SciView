@@ -13,10 +13,10 @@ from typing import Any
 
 import numpy as np
 from PyQt6.QtCore import QEvent, QPoint, QPointF, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QFontMetrics, QIcon
+from PyQt6.QtGui import QColor, QFontMetrics, QIcon, QPainter, QPixmap
 from PyQt6.QtWidgets import (
-    QApplication, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout, QMenu,
-    QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget,
+    QApplication, QFileDialog, QFrame, QGraphicsItem, QGraphicsPixmapItem, QGridLayout, QHBoxLayout, QLabel,
+    QLayout, QMenu, QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget,
 )
 
 import pyqtgraph as pg
@@ -33,8 +33,8 @@ from sciview.settings.viewer_config import (
     SUPPORTED_IMAGE_SCALES,
     VIEWER_BEHAVIOR,
     VIEWER_COLORS,
-    VIEWER_OVERFLOW_ACTIONS,
     VIEWER_OVERLAY_ICON_FILES,
+    VIEWER_SNAPSHOT_ACTIONS,
     VIEWER_TOOL_ICON_FILES,
     VIEWER_TOOLBAR_ACTIONS,
     VIEWER_TOOLBAR_GROUPS,
@@ -48,17 +48,23 @@ pg.setConfigOptions(imageAxisOrder="row-major")
 class _ToolbarScrollArea(QScrollArea):
     """Keep native toolbar sizing without imposing its width on the viewer."""
 
+    resized = pyqtSignal()
+
     def sizeHint(self) -> QSize:
         content = self.widget().sizeHint()
         margins = self.contentsMargins()
-        height = (
-            content.height() + margins.top() + margins.bottom()
-            + self.horizontalScrollBar().sizeHint().height()
-        )
+        height = content.height() + margins.top() + margins.bottom()
+        if self.widget().minimumSizeHint().width() > self.viewport().width():
+            # Room for the scroll bar that a viewer narrower than the tools shows.
+            height += self.horizontalScrollBar().sizeHint().height()
         return QSize(content.width(), height)
 
     def minimumSizeHint(self) -> QSize:
         return QSize(0, self.sizeHint().height())
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self.resized.emit()
 
 
 class _SplitDivider(pg.InfiniteLine):
@@ -89,6 +95,27 @@ class _SplitDivider(pg.InfiniteLine):
         if change == self.GraphicsItemChange.ItemSceneChange and value is None:
             self.setMouseHover(False)
         return super().itemChange(change, value)
+
+
+class _ColorBar(pg.HistogramLUTItem):
+    """The color bar beside the image: its colors, the two limits to drag and the spread of values.
+
+    pyqtgraph outlines the bar and joins the limits to its ends with heavy lines; here each limit
+    is joined to its end of the bar by one thin line.
+    """
+
+    def paint(self, painter, *args):
+        low, high = self.getLevels()
+        middle = self.vb.viewRect().center().x()
+        bar = self.gradient.mapRectToParent(self.gradient.gradRect.rect())
+        pen = pg.mkPen(self.region.lines[0].pen)
+        color = pen.color()
+        color.setAlpha(120)
+        pen.setColor(color)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(pen)
+        painter.drawLine(self.vb.mapFromViewToItem(self, QPointF(middle, low)), bar.bottomLeft())
+        painter.drawLine(self.vb.mapFromViewToItem(self, QPointF(middle, high)), bar.topLeft())
 
 
 @dataclass(frozen=True)
@@ -140,11 +167,13 @@ class ImageViewer(QWidget):
         self._interaction_locked = False
         self._pointer_captured = False
         self._updating_histogram = False
-        self._title_text = ""
+        self._title_text: str | None = None
         self._comparison_reference_item: pg.ImageItem | None = None
         self._comparison_reference_source: np.ndarray | None = None
         self._lut: np.ndarray | None = None
         self._auto_levels_handler: Callable[[], None] | None = None
+        self._save_data: Callable[[], None] | None = None
+        self._shown_title: tuple[str, str] | None = None
 
         self._graphics = pg.GraphicsLayoutWidget()
         self._graphics.setBackground(VIEWER_COLORS.background)
@@ -156,17 +185,36 @@ class ImageViewer(QWidget):
         self._plot_item.showAxis("bottom")
         self._plot_item.setLabel("bottom", "x", units="px")
         self._plot_item.setLabel("left", "y", units="px")
+        # Pixels are counted, not scaled to "kpx": a prefix that comes and goes with the range
+        # changes the axis width, and a small aspect-locked view can then resize without end.
+        for side in ("bottom", "left"):
+            self._plot_item.getAxis(side).enableAutoSIPrefix(False)
         self._view_box = self._plot_item.getViewBox()
         self._view_box.setBackgroundColor(VIEWER_COLORS.background)
         self._view_box.setMouseMode(pg.ViewBox.PanMode)
         self._view_box.sigRangeChanged.connect(self._emit_view_changed)
+        self._view_box.sigResized.connect(self._show_title)
+        # The title is shortened to the image's column and asks for no width of its own: a long
+        # name would otherwise widen the plot and push the color bar out of a narrow viewer.
+        title_label = self._plot_item.titleLabel
+        measure_title = title_label.updateMin
+
+        def without_width() -> None:
+            measure_title()
+            title_label.setMinimumWidth(0)
+
+        title_label.updateMin = without_width
+        title_label.setPreferredWidth(0)
 
         self._image_item = pg.ImageItem(axisOrder="row-major")
         self._plot_item.addItem(self._image_item)
         self._image_item.setVisible(False)
 
-        self._histogram = pg.HistogramLUTItem(image=self._image_item)
+        self._histogram = _ColorBar(image=self._image_item)
         self._histogram.setMinimumWidth(100)
+        # The colors are chosen with Color, not by moving stops along the bar: the bar has no
+        # stop markers and keeps no room for them.
+        self._histogram.gradient.setMaxDim(self._histogram.gradient.rectSize + 2)
         self._histogram.sigLevelsChanged.connect(self._on_histogram_levels_changed)
         self._graphics.addItem(self._histogram, row=0, col=1)
 
@@ -189,21 +237,23 @@ class ImageViewer(QWidget):
         self.mask_overlay_button = self._toolbar_buttons["mask"]
         self._fit_button = self._toolbar_buttons["fit"]
         self._auto_levels_button = self._toolbar_buttons["auto"]
-        self._more_button = self._toolbar_buttons["more"]
-        # Copy and Save are rarely used, so they live in the More menu.
+        # What is taken from the view: Save data writes the numbers of a calculated image, and
+        # Snapshot copies or saves a picture of the view.
+        self.save_data_button = self._toolbar_buttons["save_data"]
+        self._snapshot_button = self._toolbar_buttons["snapshot"]
         # Parented to the viewer: under the toolbar its transparent style would apply.
-        self._more_menu = QMenu(self)
-        self._more_menu.setToolTipsVisible(True)
-        overflow_handlers = {
+        self._snapshot_menu = QMenu(self)
+        self._snapshot_menu.setToolTipsVisible(True)
+        snapshot_handlers = {
             "copy": self.copy_rendered_view_to_clipboard,
             "save": self._choose_export_path,
         }
-        self._overflow_actions = {}
-        for key in VIEWER_OVERFLOW_ACTIONS:
-            action = self._more_menu.addAction(tr(toolbar_actions[key].label_id))
+        self._snapshot_actions = {}
+        for key in VIEWER_SNAPSHOT_ACTIONS:
+            action = self._snapshot_menu.addAction(tr(toolbar_actions[key].label_id))
             action.setToolTip(tr(toolbar_actions[key].tooltip_id))
-            action.triggered.connect(overflow_handlers[key])
-            self._overflow_actions[key] = action
+            action.triggered.connect(snapshot_handlers[key])
+            self._snapshot_actions[key] = action
         self._palette_info_label = QLabel("")
         self._palette_info_label.setVisible(False)
         self._palette_info_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
@@ -217,7 +267,8 @@ class ImageViewer(QWidget):
         self._zoom_button.clicked.connect(self._activate_zoom_mode)
         self._fit_button.clicked.connect(self.reset_view)
         self._auto_levels_button.clicked.connect(self._on_auto_levels_clicked)
-        self._more_button.clicked.connect(self._show_more_menu)
+        self.save_data_button.clicked.connect(lambda: self._save_data())
+        self._snapshot_button.clicked.connect(self._show_snapshot_menu)
         self.beam_center_overlay_button.toggled.connect(self._emit_overlay_visibility_changed)
         self.mask_overlay_button.toggled.connect(self._emit_overlay_visibility_changed)
 
@@ -227,47 +278,26 @@ class ImageViewer(QWidget):
         self._toolbar_layout = QGridLayout(self._toolbar)
         self._toolbar_layout.setSizeConstraint(QLayout.SizeConstraint.SetMinAndMaxSize)
         self._toolbar_layout.setContentsMargins(*([AppStyle.LAYOUT['panel_margin']] * 4))
-        self._toolbar_layout.setHorizontalSpacing(AppStyle.LAYOUT['toolbar_spacing'])
-        self._overlay_tool_cells: list[QWidget] = []
-        # Fixed tools stay reachable when a narrow viewer scrolls the others.
-        self._fixed_toolbar = QWidget()
-        self._fixed_toolbar.setObjectName("imageViewerToolbar")
-        self._fixed_toolbar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        fixed_layout = QHBoxLayout(self._fixed_toolbar)
-        fixed_layout.setSpacing(AppStyle.LAYOUT['toolbar_spacing'])
-        column = 0
+        self._toolbar_layout.setHorizontalSpacing(0)
+        self._toolbar_layout.setVerticalSpacing(AppStyle.LAYOUT['toolbar_group_spacing'])
+        # Each group of tools is one widget; _arrange_toolbar places them in one row or in two.
+        self._toolbar_groups: dict[str, QWidget] = {}
+        self._tool_cells: dict[str, QWidget] = {}
         for specification in VIEWER_TOOLBAR_GROUPS:
-            if specification.fixed:
-                for key in specification.actions:
-                    cell = make_labeled_tool_cell(tr(toolbar_actions[key].label_id), self._toolbar_buttons[key])
-                    fixed_layout.addWidget(cell, 0, Qt.AlignmentFlag.AlignVCenter)
-                continue
-            if column:
-                self._toolbar_layout.setColumnMinimumWidth(column, AppStyle.LAYOUT['toolbar_group_spacing'])
-                self._toolbar_layout.setColumnStretch(column, 1)
-                column += 1
-            group_cells = []
+            group = QWidget(self._toolbar)
+            group_layout = QHBoxLayout(group)
+            group_layout.setContentsMargins(0, 0, 0, 0)
+            group_layout.setSpacing(AppStyle.LAYOUT['toolbar_spacing'])
             for key in specification.actions:
-                action = toolbar_actions[key]
-                cell = make_labeled_tool_cell(tr(action.label_id), self._toolbar_buttons[key])
-                self._toolbar_layout.addWidget(cell, 0, column, Qt.AlignmentFlag.AlignHCenter)
-                group_cells.append(cell)
-                column += 1
-            if specification.key == "navigation":
-                self._annotation_tool_column = column
-                column += 1
-            if specification.key == "overlays":
-                self._overlay_tool_cells = group_cells
-                for cell in group_cells:
-                    cell.setVisible(False)
-            elif specification.key == "display":
-                # No gap: Auto belongs to the color limits that follow it.
-                self._display_controls_column = column
-                column += 1
-        self._toolbar_layout.setColumnMinimumWidth(column, AppStyle.LAYOUT['toolbar_group_spacing'])
-        self._toolbar_layout.setColumnStretch(column, 1)
-        column += 1
-        self._toolbar_layout.addWidget(self._palette_info_label, 0, column)
+                cell = make_labeled_tool_cell(tr(toolbar_actions[key].label_id), self._toolbar_buttons[key])
+                group_layout.addWidget(cell, 0, Qt.AlignmentFlag.AlignTop)
+                self._tool_cells[key] = cell
+            self._toolbar_groups[specification.key] = group
+        self._toolbar_groups["overlays"].setVisible(False)
+        self._tool_cells["save_data"].setVisible(False)
+        self._palette_info_label.setParent(self._toolbar)
+        self._toolbar_rows: list[list[QWidget]] | None = None
+        self._toolbar_scrolls = False
 
         self._toolbar_scroll = _ToolbarScrollArea()
         self._toolbar_scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -276,30 +306,15 @@ class ImageViewer(QWidget):
         self._toolbar_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._toolbar_scroll.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self._toolbar_scroll.setWidget(self._toolbar)
-        # Reserve the scroll bar's band so fixed tools line up with the others.
-        margin = AppStyle.LAYOUT['panel_margin']
-        fixed_layout.setContentsMargins(
-            margin, margin, margin,
-            margin + self._toolbar_scroll.horizontalScrollBar().sizeHint().height(),
-        )
-        # A rule marks where the scrolling tools end, so a cut-off tool reads as scrolled.
-        scroll_edge = QFrame()
-        scroll_edge.setFrameShape(QFrame.Shape.VLine)
-        scroll_edge.setFrameShadow(QFrame.Shadow.Sunken)
-
-        self._toolbar_row = QWidget()
-        toolbar_row_layout = QHBoxLayout(self._toolbar_row)
-        toolbar_row_layout.setContentsMargins(0, 0, 0, 0)
-        toolbar_row_layout.setSpacing(0)
-        toolbar_row_layout.addWidget(self._toolbar_scroll, 1)
-        toolbar_row_layout.addWidget(scroll_edge)
-        toolbar_row_layout.addWidget(self._fixed_toolbar)
+        self._toolbar_scroll.resized.connect(self._arrange_toolbar)
+        self._toolbar.installEventFilter(self)
+        self._arrange_toolbar()
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(2)
         layout.addWidget(self._graphics)
-        layout.addWidget(self._toolbar_row)
+        layout.addWidget(self._toolbar_scroll)
 
         self.refresh_theme()
         self.set_colormap(self._colormap_name)
@@ -424,6 +439,7 @@ class ImageViewer(QWidget):
             self._histogram.gradient.setColorMap(pg.ColorMap(np.linspace(0.0, 1.0, lut.shape[0]), lut))
         except Exception:
             pass
+        self._histogram.gradient.showTicks(False)
 
     def set_scale(self, scale: str) -> None:
         if scale not in SUPPORTED_IMAGE_SCALES:
@@ -435,26 +451,29 @@ class ImageViewer(QWidget):
 
     def set_title(self, title: str) -> None:
         self._title_text = title
-        title_width = max(60, self.width() - 120)
-        metrics = QFontMetrics(self.font())
+        self._show_title()
+
+    def _show_title(self) -> None:
+        """Write the title, shortened to the width of the image's column."""
+        if self._title_text is None:
+            return
+        title_label = self._plot_item.titleLabel
+        text = title_label.item
+        title_width = max(60, int(self._view_box.width() - 2 * text.document().documentMargin()))
+        metrics = QFontMetrics(text.font())
         display_title = "<br>".join(
             html.escape(metrics.elidedText(line, Qt.TextElideMode.ElideMiddle, title_width))
-            for line in title.splitlines()
+            for line in self._title_text.splitlines()
         )
-        self._plot_item.setTitle(
-            display_title,
-            color=AppStyle.theme_colors()["text"].name(),
-        )
+        color = AppStyle.theme_colors()["text"].name()
+        if (display_title, color) == self._shown_title:
+            return
+        self._shown_title = (display_title, color)
+        self._plot_item.setTitle(display_title, color=color)
         # pyqtgraph fixes the title row at 30 px; grow it for multi-row titles.
-        title_label = self._plot_item.titleLabel
-        title_height = max(30, int(np.ceil(title_label.item.boundingRect().height())))
+        title_height = max(30, int(np.ceil(text.boundingRect().height())))
         title_label.setMaximumHeight(title_height)
         self._plot_item.layout.setRowFixedHeight(0, title_height)
-
-    def resizeEvent(self, event: object) -> None:
-        super().resizeEvent(event)
-        if self._title_text:
-            self.set_title(self._title_text)
 
     @staticmethod
     def auto_levels_for_array(
@@ -560,8 +579,9 @@ class ImageViewer(QWidget):
     def set_annotation_tool(self, button: QToolButton, tools: QWidget) -> None:
         """Place Annotate beside navigation and its contextual strip above the toolbar."""
         cell = make_labeled_tool_cell(tr("viewer.annotate.label"), button)
-        self._toolbar_layout.addWidget(cell, 0, self._annotation_tool_column, Qt.AlignmentFlag.AlignHCenter)
-        self.layout().insertWidget(self.layout().indexOf(self._toolbar_row), tools)
+        self._toolbar_groups["navigation"].layout().addWidget(cell, 0, Qt.AlignmentFlag.AlignTop)
+        self.layout().insertWidget(self.layout().indexOf(self._toolbar_scroll), tools)
+        self._arrange_toolbar()
 
     def image_to_widget(self, point: QPointF) -> QPointF:
         """Map an image position to this widget for contextual editors."""
@@ -571,13 +591,83 @@ class ImageViewer(QWidget):
 
     def enable_overlay_tools(self) -> None:
         """Show the beam-center and mask toolbar controls."""
-        for cell in self._overlay_tool_cells:
-            cell.setVisible(True)
+        self._toolbar_groups["overlays"].setVisible(True)
+        self._arrange_toolbar()
+
+    def offer_data_save(self, save: Callable[[], None] | None) -> None:
+        """Show Save data in the toolbar while the image is calculated data that ``save`` writes.
+
+        A view that offers it keeps its place in the toolbar, so no tool moves as it comes and goes.
+        """
+        self._save_data = save
+        cell = self._tool_cells["save_data"]
+        policy = cell.sizePolicy()
+        if policy.retainSizeWhenHidden() and cell.isHidden() == (save is None):
+            # Offered, or not, as before: every image shown asks again, and the toolbar stays as it is.
+            return
+        policy.setRetainSizeWhenHidden(True)
+        cell.setSizePolicy(policy)
+        cell.setVisible(save is not None)
+        self._arrange_toolbar()
 
     def set_display_controls(self, controls: QWidget) -> None:
-        """Keep display controls alongside the main viewer tools."""
-        self._toolbar_layout.removeWidget(controls)
-        self._toolbar_layout.addWidget(controls, 0, self._display_controls_column)
+        """Place the tab's color controls at the head of the display group, before Auto."""
+        self._toolbar_groups["display"].layout().insertWidget(0, controls, 0, Qt.AlignmentFlag.AlignVCenter)
+        self._arrange_toolbar()
+
+    def _fit_tool_buttons(self) -> None:
+        """Give each captioned tool the size AppStyle sets for a caption as tall as these are laid out."""
+        caption = self._tool_cells["auto"].findChild(QLabel)
+        size = AppStyle.viewer_toolbar_button_size(caption.sizeHint().height())
+        icon_size = AppStyle.viewer_toolbar_icon_size(size.width())
+        for button in self._toolbar.findChildren(QToolButton):
+            if not button.property("sciview_viewer_tool_button"):
+                continue
+            if button.maximumSize() != size:
+                button.setFixedSize(size)
+            if button.iconSize() != icon_size:
+                button.setIconSize(icon_size)
+
+    def _arrange_toolbar(self) -> None:
+        """Place the groups of tools in one row; in a viewer too narrow for that, in two.
+
+        The display controls take the second row, so every tool keeps its caption and stays in
+        view. Only a viewer narrower than the wider of the two rows scrolls the toolbar.
+        """
+        self._fit_tool_buttons()
+        layout = self._toolbar_layout
+        groups = [group for group in self._toolbar_groups.values() if not group.isHidden()]
+        gap = AppStyle.LAYOUT['toolbar_group_spacing']
+        margins = layout.contentsMargins()
+        available = self._toolbar_scroll.viewport().width()
+        one_row = (
+            margins.left() + margins.right() + gap * (len(groups) - 1)
+            + sum(group.minimumSizeHint().width() for group in groups)
+        )
+        display = self._toolbar_groups["display"]
+        rows = [groups] if one_row <= available else [[group for group in groups if group is not display], [display]]
+        if rows != self._toolbar_rows:
+            self._toolbar_rows = rows
+            while layout.count():
+                layout.takeAt(0)
+            for column in range(layout.columnCount()):
+                layout.setColumnMinimumWidth(column, 0)
+                layout.setColumnStretch(column, 0)
+            for index, group in enumerate(rows[0]):
+                if index:
+                    # The space between two groups takes what the row has to spare.
+                    layout.setColumnMinimumWidth(2 * index - 1, gap)
+                    layout.setColumnStretch(2 * index - 1, 1)
+                layout.addWidget(group, 0, 2 * index)
+            last = 2 * len(rows[0]) - 1
+            layout.addWidget(self._palette_info_label, 0, last)
+            if len(rows) > 1:
+                layout.addWidget(display, 1, 0, 1, last + 1, Qt.AlignmentFlag.AlignLeft)
+            self._toolbar_scroll.updateGeometry()
+        scrolls = self._toolbar.minimumSizeHint().width() > available
+        if scrolls != self._toolbar_scrolls:
+            self._toolbar_scrolls = scrolls
+            self._toolbar_scroll.updateGeometry()
 
     def activate_navigation_mode(self, mode: str) -> None:
         """Unlock drawing input and select a supported viewer navigation mode."""
@@ -601,10 +691,10 @@ class ImageViewer(QWidget):
     def _emit_overlay_visibility_changed(self, _checked: bool) -> None:
         self.overlay_visibility_changed.emit()
 
-    def _show_more_menu(self) -> None:
-        """Open the overflow menu above its button, clear of the toolbar."""
-        origin = QPoint(0, -self._more_menu.sizeHint().height())
-        self._more_menu.popup(self._more_button.mapToGlobal(origin))
+    def _show_snapshot_menu(self) -> None:
+        """Open the menu above its button, clear of the toolbar."""
+        origin = QPoint(0, -self._snapshot_menu.sizeHint().height())
+        self._snapshot_menu.popup(self._snapshot_button.mapToGlobal(origin))
 
     def _capture_pointer(self) -> None:
         if self._pointer_captured:
@@ -738,37 +828,51 @@ class ImageViewer(QWidget):
         self.set_overlay_item(overlay_id, item, group=group)
         return item
 
-    def set_text_overlay(
+    def set_icon_overlay(
         self,
         overlay_id: str,
         x: float,
         y: float,
-        text: str,
+        icon: QIcon,
+        size: QSize,
+        tooltip: str,
         *,
         group: str | None = None,
-        color: str = VIEWER_COLORS.default_line,
         anchor: tuple[float, float] = (0.5, 0.5),
-        fill: Any = None,
     ) -> Any:
-        """Create or update a text overlay without replacing its scene item."""
+        """Create or update an icon overlay without replacing its scene item.
+
+        The icon keeps ``size`` on screen at any zoom. It is drawn light on a dark backing, as
+        overlay text is, so it shows on any image in either theme.
+        """
+        ratio = self._graphics.devicePixelRatioF()
+        glyph = icon.pixmap(size, ratio)
+        painter = QPainter(glyph)
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+        painter.fillRect(glyph.rect(), QColor(VIEWER_COLORS.default_line))
+        painter.end()
+        margin = 2
+        backing = size + QSize(2 * margin, 2 * margin)
+        pixmap = QPixmap(backing * ratio)
+        pixmap.setDevicePixelRatio(ratio)
+        pixmap.fill(QColor(*VIEWER_COLORS.label_backing))
+        painter = QPainter(pixmap)
+        painter.drawPixmap(margin, margin, glyph)
+        painter.end()
+
         existing = self._overlays.get(overlay_id)
-        if existing is not None and isinstance(existing[0], pg.TextItem):
+        if existing is not None and isinstance(existing[0], QGraphicsPixmapItem):
             item = existing[0]
-            item.setText(text)
-            item.setColor(color)
-            item.setPos(float(x), float(y))
-            item.setVisible(True)
-            return item
-        return self.add_text(
-            overlay_id,
-            x,
-            y,
-            text,
-            group=group,
-            color=color,
-            anchor=anchor,
-            fill=fill,
-        )
+        else:
+            item = QGraphicsPixmapItem()
+            item.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations)
+            item.setZValue(25)
+            self.set_overlay_item(overlay_id, item, group=group, ignore_bounds=True)
+        item.setPixmap(pixmap)
+        item.setOffset(-anchor[0] * backing.width(), -anchor[1] * backing.height())
+        item.setToolTip(tooltip)
+        item.setPos(float(x), float(y))
+        return item
 
     def set_vertical_divider(
         self,
@@ -885,6 +989,9 @@ class ImageViewer(QWidget):
         return True
 
     def eventFilter(self, watched: object, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.LayoutRequest and watched is self._toolbar:
+            # A tool shown or hidden, or text at another size, changes what the tools and one row need.
+            self._arrange_toolbar()
         if (
             watched is self._graphics.viewport()
             and event.type() == QEvent.Type.Wheel
@@ -1035,21 +1142,36 @@ class ImageViewer(QWidget):
         self._histogram.axis.setTickFont(AppStyle.make_font('body'))
         self._histogram.axis.setTextPen(text_color)
         self._histogram.axis.setPen(text_color)
+        # The limits are the accent; their range and the spread of values stay behind them.
+        accent = colors['accent']
+        tint = (accent.red(), accent.green(), accent.blue())
+        quiet = (muted_color.red(), muted_color.green(), muted_color.blue())
+        self._histogram.plot.setPen(pg.mkPen(*quiet, 170))
+        self._histogram.fillHistogram(True, color=(*quiet, 70))
+        self._histogram.region.setBrush(pg.mkBrush(*tint, 24))
+        self._histogram.region.setHoverBrush(pg.mkBrush(*tint, 48))
+        for line in self._histogram.region.lines:
+            line.setPen(pg.mkPen(accent, width=1))
+            line.setHoverPen(pg.mkPen(accent, width=2))
+        self._histogram.update()
+
+        # Room for the axes and the color bar at the text size in use: pyqtgraph resizes a plot
+        # squeezed to nothing without end.
+        text = AppStyle.font_px('body')
+        self._graphics.setMinimumSize(16 * text, 8 * text)
 
         AppStyle.apply_widget_style(self._toolbar, 'viewer_toolbar')
-        AppStyle.apply_widget_style(self._fixed_toolbar, 'viewer_toolbar')
         for key, button in self._toolbar_buttons.items():
             AppStyle.apply_widget_style(button, 'compact_button')
-            button.setFixedSize(AppStyle.viewer_toolbar_button_size())
             button.setIcon(load_toolbar_icon(key))
-            button.setIconSize(AppStyle.viewer_toolbar_icon_size())
         # The eye in each overlay icon is open while that overlay is shown.
         for key, (visible_file, hidden_file) in VIEWER_OVERLAY_ICON_FILES.items():
             icon = load_toggle_icon(hidden_file, visible_file)
             if not icon.isNull():
                 self._toolbar_buttons[key].setIcon(icon)
-        for key, action in self._overflow_actions.items():
+        for key, action in self._snapshot_actions.items():
             action.setIcon(load_toolbar_icon(key))
+        self._show_title()
 
         self._palette_info_label.setStyleSheet(f"color: {muted_color.name()};")
         self._graphics.update()
@@ -1075,12 +1197,15 @@ class ImageViewer(QWidget):
         vmin: float | None,
         vmax: float | None,
     ) -> tuple[np.ndarray, tuple[float, float] | None]:
-        finite_positive = image[np.isfinite(image) & (image > 0)]
-        if finite_positive.size == 0:
+        valid = np.isfinite(image) & (image > 0)
+        first = int(np.argmax(valid))
+        if not valid.flat[first]:
             return np.zeros(image.shape, dtype=float), None
 
-        min_positive = float(np.min(finite_positive))
-        max_positive = float(np.max(finite_positive))
+        # The least and the greatest of the valid values, read in place from one of them.
+        start = image.flat[first]
+        min_positive = float(np.min(image, where=valid, initial=start))
+        max_positive = float(np.max(image, where=valid, initial=start))
         safe_vmin = float(vmin) if vmin is not None and vmin > 0 else min_positive
         safe_vmax = float(vmax) if vmax is not None and vmax > safe_vmin else max_positive
         if safe_vmax <= safe_vmin:
@@ -1090,8 +1215,7 @@ class ImageViewer(QWidget):
 
         floor_value = np.log10(safe_vmin)
         display = np.full(image.shape, floor_value, dtype=float)
-        valid = np.isfinite(image) & (image > 0)
-        display[valid] = np.log10(image[valid])
+        np.log10(image, out=display, where=valid)
         return display, (floor_value, np.log10(safe_vmax))
 
     @staticmethod

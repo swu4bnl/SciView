@@ -17,11 +17,11 @@ from PyQt6.QtWidgets import (
     QApplication, QWidget, QLabel, QPushButton, QVBoxLayout, QHBoxLayout,
     QAbstractScrollArea, QListWidget, QListWidgetItem, QCheckBox, QComboBox, QLineEdit,
     QFileDialog, QMessageBox, QScrollArea, QSplitter,
-    QSizePolicy, QStyle, QSlider, QSpinBox, QAbstractItemView,
+    QSizePolicy, QStyle, QSlider, QDoubleSpinBox, QAbstractItemView,
     QStyledItemDelegate, QStyleOptionViewItem,
 )
 from PyQt6.QtCore import QEvent, QItemSelectionModel, QSignalBlocker, Qt, QThread, pyqtSignal, QTimer, QSize
-from PyQt6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPalette, QPixmap
+from PyQt6.QtGui import QAction, QColor, QIcon, QKeySequence, QPalette
 
 # Import base class and configuration
 from tabs.base_image_tab import BaseImageTab
@@ -30,7 +30,6 @@ from sciview.interfaces.theme.app_style import (
     apply_info_style,
     apply_input_style,
     apply_toolbar_symbol_button_style,
-    apply_toolbar_text_button_style,
     setup_splitter_layout,
 )
 from sciview.interfaces.text import tr
@@ -44,7 +43,7 @@ from sciview.core.image_collection import (
     ImageReference,
     compare_image_arrays,
 )
-from sciview.settings.viewer_config import DIVERGING_IMAGE_COLORMAPS, VIEWER_COLORS
+from sciview.settings.viewer_config import DIVERGING_IMAGE_COLORMAPS
 
 # Import centralized tiled client manager
 from sciview.sources.tiled_client import tiled_manager
@@ -65,7 +64,8 @@ MEMBER_ROLE = Qt.ItemDataRole.UserRole + 4
 class DisplayedImageDelegate(QStyledItemDelegate):
     """How a file row looks.
 
-    In the ordinary list bold text tells the displayed frame from the native multi-selection.
+    In the ordinary list bold text tells the displayed frame from the native multi-selection,
+    and the row's icon is an eye.
     While a figure is being given images a row has a checkbox, and its background is the image
     looked at; the pointer leaves a neutral trace. The name of a file the figure has is gray,
     checked or not; its checkbox is as any other.
@@ -77,7 +77,6 @@ class DisplayedImageDelegate(QStyledItemDelegate):
         super().initStyleOption(option, index)
         if index.data(Qt.ItemDataRole.CheckStateRole) is None and index.data(Qt.ItemDataRole.UserRole + 2):
             option.font.setBold(True)
-            option.text = "▶ " + option.text
         if index.data(MEMBER_ROLE):
             for role in (QPalette.ColorRole.Text, QPalette.ColorRole.HighlightedText):
                 option.palette.setColor(role, self.muted)
@@ -111,6 +110,29 @@ class FileList(QListWidget):
 def file_key(path: str) -> str:
     """One spelling of a file's path: a figure and a folder's listing may write the same file differently."""
     return os.path.normcase(os.path.abspath(path))
+
+
+# The icon of each comparison, and of a playback speed from the slowest to the fastest.
+COMPARISON_ICON_FILES = {
+    ComparisonMode.SPLIT: 'tool_compare_split.svg',
+    ComparisonMode.OPACITY: 'tool_compare_fade.svg',
+    ComparisonMode.ADD: 'tool_compare_add.svg',
+    ComparisonMode.DIFFERENCE: 'tool_compare_subtract.svg',
+}
+# The playback speeds from slowest to fastest: what each is called, and the figure that shows it.
+PLAYBACK_SPEEDS = (
+    ('slow', 'tool_speed_slow.svg'),
+    ('medium', 'tool_speed_medium.svg'),
+    ('fast', 'tool_speed_fast.svg'),
+)
+
+
+class WeightSpin(QDoubleSpinBox):
+    """A percentage of any size, written without idle decimals: 100%, 87.5%, 250%."""
+
+    def textFromValue(self, value: float) -> str:
+        text, point = super().textFromValue(value), self.locale().decimalPoint()
+        return text.rstrip("0").rstrip(point) if point in text else text
 
 
 class ElidedLabel(QLabel):
@@ -786,12 +808,8 @@ class ImageBrowserApp(BaseImageTab):
             return
         self.display_settings.update(kwargs)
         if hasattr(self.parent_app, 'publish_shared_display_settings'):
-            self.parent_app.publish_shared_display_settings(self.display_settings, source_tab=self)
-
-        if self.session_manager.collection.pinned_path is not None:
-            self._update_display()
-        else:
-            self._apply_display_settings_to_viewer()
+            self.parent_app.publish_shared_display_settings(kwargs, source_tab=self)
+        self._apply_display_settings_to_viewer()
 
     def get_display_values(self):
         display = self._active_comparison_display()
@@ -977,19 +995,21 @@ class ImageBrowserApp(BaseImageTab):
         folder_layout.addWidget(self.folder_path_combo, 1)
         
         self.folder_up_button = QPushButton()
-        self.folder_up_button.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_ArrowUp))
         self.folder_up_button.setToolTip(tr("image_browser.folder.parent.tooltip"))
+        self.folder_up_button.setAccessibleName(tr("image_browser.folder.parent.tooltip"))
         apply_toolbar_symbol_button_style(self.folder_up_button)
+        self._apply_tool_icon(self.folder_up_button, 'tool_folder_up.svg')
         self.folder_up_button.clicked.connect(self._navigate_folder_up)
         self.folder_up_button.setEnabled(False)
         folder_layout.addWidget(self.folder_up_button)
 
-        btn_browse_folder = QPushButton()
-        btn_browse_folder.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_DirOpenIcon))
-        btn_browse_folder.setToolTip(tr("image_browser.folder.choose.tooltip"))
-        btn_browse_folder.clicked.connect(self._browse_folder)
-        apply_toolbar_symbol_button_style(btn_browse_folder)
-        folder_layout.addWidget(btn_browse_folder)
+        self.folder_choose_button = QPushButton()
+        self.folder_choose_button.setToolTip(tr("image_browser.folder.choose.tooltip"))
+        self.folder_choose_button.setAccessibleName(tr("image_browser.folder.choose.tooltip"))
+        self.folder_choose_button.clicked.connect(self._browse_folder)
+        apply_toolbar_symbol_button_style(self.folder_choose_button)
+        self._apply_tool_icon(self.folder_choose_button, 'tool_folder_open.svg')
+        folder_layout.addWidget(self.folder_choose_button)
         self._populate_recent_folders()
         layout.addLayout(folder_layout)
 
@@ -999,6 +1019,14 @@ class ImageBrowserApp(BaseImageTab):
         self.pattern_input.setPlaceholderText(
             tr("image_browser.folder.filter.placeholder")
         )
+        # While it holds a filter the field has a button that clears it; Escape does the same.
+        self.filter_clear_action = QAction(tr("image_browser.folder.filter.clear"), self.pattern_input)
+        self.filter_clear_action.setIcon(self._load_browser_icon('tool_close.svg'))
+        self.filter_clear_action.triggered.connect(self.pattern_input.clear)
+        self.pattern_input.addAction(self.filter_clear_action, QLineEdit.ActionPosition.TrailingPosition)
+        self.filter_clear_action.setVisible(False)
+        self.pattern_input.textChanged.connect(lambda text: self.filter_clear_action.setVisible(bool(text)))
+        self.pattern_input.installEventFilter(self)
         filter_layout.addWidget(self.pattern_input, 1)
 
         filter_layout.addWidget(QLabel(tr("image_browser.folder.sort.label")))
@@ -1026,11 +1054,6 @@ class ImageBrowserApp(BaseImageTab):
         )
         apply_info_style(self.folder_contents_count_label)
         contents_header.addWidget(self.folder_contents_count_label)
-        self.waterfall_button = QPushButton(tr("results.waterfall"))
-        apply_toolbar_text_button_style(self.waterfall_button)
-        self.waterfall_button.clicked.connect(self._explore_waterfall)
-        self.waterfall_button.hide()
-        contents_header.addWidget(self.waterfall_button)
 
         self.folder_auto_refresh_button = QCheckBox(
             tr("image_browser.folder.auto_refresh.label")
@@ -1057,15 +1080,12 @@ class ImageBrowserApp(BaseImageTab):
         # each row, which keeps folders with many thousands of files responsive.
         self.folder_files_list.setUniformItemSizes(True)
         self.folder_files_list.setIconSize(AppStyle.corner_button_icon_size())
-        self._file_icon = self.style().standardIcon(QStyle.StandardPixmap.SP_FileIcon)
         self._pin_hover_row = -1
-        self._comparison_row_path: str | None = None
         self._load_row_icons()
         self.folder_files_list.viewport().setMouseTracking(True)
         self.folder_files_list.viewport().setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self.folder_files_list.viewport().installEventFilter(self)
         self.folder_files_list.installEventFilter(self)
-        self.folder_files_list.setToolTip(tr("image_browser.compare.pin.hint"))
         layout.addWidget(self.folder_files_list, 1)
 
         controls_layout = QHBoxLayout()
@@ -1076,7 +1096,7 @@ class ImageBrowserApp(BaseImageTab):
         playback_layout.setContentsMargins(0, 0, 0, 0)
         playback_layout.setSpacing(AppStyle.LAYOUT['toolbar_spacing'])
 
-        self.folder_play_button = QPushButton("▶")
+        self.folder_play_button = QPushButton()
         self.folder_play_button.setToolTip(tr("image_browser.play.tooltip"))
         self.folder_play_button.setAccessibleName(tr("image_browser.play.tooltip"))
         apply_toolbar_symbol_button_style(self.folder_play_button)
@@ -1085,9 +1105,9 @@ class ImageBrowserApp(BaseImageTab):
         self.folder_play_button.clicked.connect(self._toggle_folder_playback)
         playback_layout.addWidget(self.folder_play_button)
 
+        # A click moves to the next speed; the figure on the button walks, runs or sprints.
         self.folder_playback_speed_button = QPushButton()
-        apply_toolbar_text_button_style(self.folder_playback_speed_button)
-        self.folder_playback_speed_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        apply_toolbar_symbol_button_style(self.folder_playback_speed_button)
         self._update_folder_playback_speed_button()
         self.folder_playback_speed_button.clicked.connect(self._cycle_folder_playback_speed)
         playback_layout.addWidget(self.folder_playback_speed_button)
@@ -1110,37 +1130,27 @@ class ImageBrowserApp(BaseImageTab):
             ComparisonMode.SPLIT, ComparisonMode.OPACITY,
             ComparisonMode.ADD, ComparisonMode.DIFFERENCE,
         ):
-            button = QPushButton(tr(f"image_browser.compare.mode.{mode}.short"))
+            button = QPushButton()
             button.setCheckable(True)
             button.setAccessibleName(tr(f"image_browser.compare.mode.{mode}"))
             button.setToolTip(tr(f"image_browser.compare.mode.{mode}.tooltip"))
-            apply_toolbar_text_button_style(button)
-            button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+            apply_toolbar_symbol_button_style(button)
+            self._apply_tool_icon(button, COMPARISON_ICON_FILES[mode])
             button.clicked.connect(
                 lambda _checked, task=mode.value: self._activate_exploration_task(task)
             )
             self.comparison_buttons[mode.value] = button
             comparison_controls_layout.addWidget(button)
 
-        self.folder_timeline_widget = QWidget()
-        timeline_layout = QHBoxLayout(self.folder_timeline_widget)
-        timeline_layout.setContentsMargins(0, 0, 0, 0)
-        timeline_layout.setSpacing(AppStyle.LAYOUT['toolbar_spacing'])
-        self.folder_timeline = QSlider(Qt.Orientation.Horizontal)
-        self.folder_timeline.setMinimumWidth(AppStyle.compact_input_min_width())
-        self.folder_timeline.setAccessibleName(tr("image_browser.playback.timeline"))
-        self.folder_timeline.setToolTip(tr("image_browser.playback.timeline"))
-        self.folder_timeline.valueChanged.connect(self._seek_folder_sequence)
-        self.folder_timeline.installEventFilter(self)
-        timeline_layout.addWidget(self.folder_timeline, 1)
+        # Where the image on the canvas stands among the files that Play and the arrow keys step through.
         self.folder_frame_label = QLabel()
         apply_info_style(self.folder_frame_label)
-        timeline_layout.addWidget(self.folder_frame_label)
-        controls_layout.addWidget(self.folder_timeline_widget, 1)
+        controls_layout.addWidget(self.folder_frame_label)
+        controls_layout.addStretch(1)
 
-        # Each mode shows only its own adjustment, named in A/B terms: a hint for
-        # hold-to-show and Split (adjusted on the canvas), a slider running from A
-        # to B for the fade, and a numeric weight on B for the calculations.
+        # Each mode shows only its own adjustment: a hint for hold-to-show and Split
+        # (adjusted on the canvas), a slider running from the reference to the current
+        # image for the fade, and a numeric weight on the current image for the calculations.
         self.comparison_hint_label = ElidedLabel()
         apply_info_style(self.comparison_hint_label)
         self.comparison_hint_label.hide()
@@ -1163,17 +1173,16 @@ class ImageBrowserApp(BaseImageTab):
         )
         self.comparison_parameter_slider.sliderPressed.connect(self._stop_folder_playback)
         self.comparison_parameter_slider.hide()
-        self.comparison_parameter_slider.setToolTip(
-            tr("image_browser.compare.opacity.tooltip")
-        )
-        self.comparison_fade_end_label = QLabel()
+        self.comparison_fade_end_label = QLabel(tr("image_browser.compare.fade.end"))
         apply_info_style(self.comparison_fade_end_label)
         self.comparison_fade_end_label.hide()
 
         # Commits on Enter, an arrow step, or a wheel notch: never more often
         # than a slider tick, because each change recomputes the frame.
-        self.comparison_weight_spin = QSpinBox()
-        self.comparison_weight_spin.setRange(0, 100)
+        # A weight may pass 100%: a background is scaled before it is subtracted.
+        self.comparison_weight_spin = WeightSpin()
+        self.comparison_weight_spin.setDecimals(2)
+        self.comparison_weight_spin.setRange(0, 9999.99)
         self.comparison_weight_spin.setSuffix(tr("image_browser.compare.weight_suffix"))
         self.comparison_weight_spin.setKeyboardTracking(False)
         self.comparison_weight_spin.setAccelerated(True)
@@ -1202,22 +1211,13 @@ class ImageBrowserApp(BaseImageTab):
         comparison_controls_layout.addWidget(self.comparison_settings_widget, 1)
         comparison_controls_layout.addStretch()
 
-        self.save_calculated_button = QPushButton()
-        self.save_calculated_button.setAccessibleName(
-            tr("image_browser.compare.save.accessible")
-        )
-        apply_toolbar_symbol_button_style(self.save_calculated_button)
-        self._apply_tool_icon(self.save_calculated_button, 'viewer_save.svg')
-        self.save_calculated_button.clicked.connect(self._save_calculated_image)
-        self.save_calculated_button.hide()
-        comparison_controls_layout.addWidget(self.save_calculated_button)
-
         self.add_all_folder_button = QPushButton()
         self.add_all_folder_button.setAccessibleName(tr("image_browser.batch.add_all.tooltip"))
         self.add_all_folder_button.setToolTip(tr("image_browser.batch.add_all.tooltip"))
         apply_toolbar_symbol_button_style(self.add_all_folder_button)
         self._apply_tool_icon(self.add_all_folder_button, 'tool_add_all.svg')
         self.add_all_folder_button.clicked.connect(self._load_from_folder)
+        self.add_all_folder_button.setEnabled(False)
         controls_layout.addWidget(self.add_all_folder_button)
         self.clear_collection_button = QPushButton()
         self.clear_collection_button.setAccessibleName(tr("image_browser.batch.clear.tooltip"))
@@ -1229,18 +1229,30 @@ class ImageBrowserApp(BaseImageTab):
         controls_layout.addWidget(self.clear_collection_button)
         layout.addLayout(controls_layout)
         layout.addWidget(self.comparison_controls_widget)
-        # Measure the widest row variant once; hidden controls still collapse afterward.
+        self._folder_panel = tab
+        self._fit_folder_panel()
+
+        return tab
+
+    def _fit_folder_panel(self) -> None:
+        """Give the file panel the width its widest row needs at the text size in use.
+
+        Each comparison shows its own controls. The panel is measured with each of them in turn,
+        so no label is cut short and the panel keeps its width when the comparison changes;
+        hidden controls still collapse afterward.
+        """
+        layout = self._folder_panel.layout()
+
         def retain_size(widgets, retained: bool) -> None:
             for widget in widgets:
                 policy = widget.sizePolicy()
                 policy.setRetainSizeWhenHidden(retained)
                 widget.setSizePolicy(policy)
 
-        self.comparison_fade_end_label.setText(tr("image_browser.compare.fade.end", percent=100))
+        self.comparison_parameter_slider.setMinimumWidth(AppStyle.compact_input_min_width())
         always_reserved = (
             self.comparison_parameter_label,
             self.comparison_settings_widget,
-            self.save_calculated_button,
             self.clear_collection_button,
         )
         retain_size(always_reserved, True)
@@ -1251,14 +1263,8 @@ class ImageBrowserApp(BaseImageTab):
                 (self.comparison_parameter_slider, self.comparison_fade_end_label),
             ),
             (
-                self._comparison_weight_prefix(ComparisonMode.DIFFERENCE),
+                tr("image_browser.compare.weight_prefix"),
                 (self.comparison_weight_spin,),
-            ),
-            # The full fade readout keeps the panel's established width, which
-            # also leaves the hints and the folder path their room.
-            (
-                self._comparison_parameter_text(ComparisonMode.OPACITY, 50),
-                (self.comparison_parameter_slider,),
             ),
         ):
             self.comparison_parameter_label.setText(prefix)
@@ -1269,14 +1275,11 @@ class ImageBrowserApp(BaseImageTab):
             layout.invalidate()
             minimum_width = max(minimum_width, layout.minimumSize().width())
             retain_size(adjustment, False)
-        tab.setMinimumWidth(minimum_width)
+        self._folder_panel.setMinimumWidth(minimum_width)
         retain_size(always_reserved, False)
-        # Measured at full width; at large text sizes the fade slider may then
-        # give way so its end labels stay clear of Save.
+        # Measured at full width; the fade slider may then give way.
         self.comparison_parameter_slider.setMinimumWidth(AppStyle.toolbar_text_button_min_width())
         self._update_browser_controls()
-
-        return tab
 
     def _create_image_browser_panel(self):
         """Create image browser panel with viewer only — nav controls are in the folder toolbar."""
@@ -1329,36 +1332,21 @@ class ImageBrowserApp(BaseImageTab):
         self._update_display()
 
     def _load_row_icons(self) -> None:
-        """Load the themed A and B indicators that share the list's icon slot."""
-        self._pin_icon = self._load_browser_icon('status_reference_a.svg')
-        self._compare_icon = self._load_browser_icon('status_compare_b.svg')
-        self.folder_files_list.itemDelegate().muted = AppStyle.theme_colors()['muted']
-        # A translucent copy previews the pin while the pointer is over a row's icon.
-        size = self.folder_files_list.iconSize()
-        pixmap = QPixmap(size)
-        pixmap.fill(Qt.GlobalColor.transparent)
-        painter = QPainter(pixmap)
-        painter.setOpacity(0.4)
-        self._pin_icon.paint(painter, pixmap.rect())
-        painter.end()
-        self._pin_preview_icon = QIcon(pixmap)
+        """Load the themed icons of the list's leading slot.
 
-    def _mark_comparison_row(self) -> None:
-        """Show B on the current file's row while a reference A is pinned."""
-        collection = self.session_manager.collection
-        current = collection.current_reference
-        path = (
-            current.path
-            if collection.pinned_path is not None
-            and current is not None
-            and current.path != collection.pinned_path
-            else None
-        )
-        previous_path = self._comparison_row_path
-        if path == previous_path:
-            return
-        self._comparison_row_path = path
-        self._refresh_file_row_markers((previous_path, path))
+        A file's icon is quiet. The pinned reference has a filled pin and the displayed image an
+        eye: what a row is. Under the pointer the slot shows an outlined pin, or on the reference
+        a struck-out one: what a click there does.
+        """
+        self._folder_icon = self._load_browser_icon('list_folder.svg')
+        plain, self._file_icon = self._load_browser_icon('list_file.svg'), QIcon()
+        for size in plain.availableSizes():
+            self._file_icon.addPixmap(plain.pixmap(size, 1.0, QIcon.Mode.Disabled))
+        self._displayed_icon = self._load_browser_icon('status_displayed.svg')
+        self._reference_icon = self._load_browser_icon('status_reference.svg')
+        self._pin_icon = self._load_browser_icon('tool_pin.svg')
+        self._unpin_icon = self._load_browser_icon('tool_unpin.svg')
+        self.folder_files_list.itemDelegate().muted = AppStyle.theme_colors()['muted']
 
     def _checkbox_right(self, item) -> int:
         """Where a row's checkbox ends: a click up to there is on the checkbox, not on the name."""
@@ -1410,14 +1398,12 @@ class ImageBrowserApp(BaseImageTab):
             self._update_display()
 
     def eventFilter(self, watched, event):
-        if watched is getattr(self, "folder_timeline", None) and event.type() == QEvent.Type.KeyPress:
-            if event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down) and not event.modifiers():
-                watched.triggerAction(
-                    QSlider.SliderAction.SliderSingleStepSub if event.key() == Qt.Key.Key_Up
-                    else QSlider.SliderAction.SliderSingleStepAdd
-                )
+        if watched is self.pattern_input:
+            if event.type() == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape and watched.text():
+                watched.clear()
                 event.accept()
                 return True
+            return super().eventFilter(watched, event)
         if watched is self.folder_files_list and event.type() in (
             QEvent.Type.KeyPress,
             QEvent.Type.KeyRelease,
@@ -1487,7 +1473,7 @@ class ImageBrowserApp(BaseImageTab):
                         self._toggle_selected_pinned_image()
                         event.accept()
                         return True
-                    # Selecting the row on press renders it; release restores A.
+                    # Selecting the row on press renders it; release restores the reference.
                     if not event.modifiers():
                         self._set_hold_shows_selected(True)
                     if item is self.folder_files_list.currentItem():
@@ -1499,7 +1485,6 @@ class ImageBrowserApp(BaseImageTab):
         self._update_comparison_controls()
 
     def _update_comparison_controls(self) -> None:
-        self._mark_comparison_row()
         self._update_exploration_buttons()
         pinned = self.session_manager.get_pinned_image()
         current = self.session_manager.collection.current_reference
@@ -1518,12 +1503,9 @@ class ImageBrowserApp(BaseImageTab):
             and has_selected_image
             and selected_item.data(Qt.ItemDataRole.UserRole) == current.path
         )
-        self.save_calculated_button.setVisible(
-            comparison_available
-            and mode in COLOR_MANAGED_COMPARISON_MODES
-        )
-        # With no operation the canvas rests on A, so say how to see B; Split is
-        # adjusted on the canvas, so point there instead of offering a control.
+        self._offer_calculated_save(comparison_available and mode in COLOR_MANAGED_COMPARISON_MODES)
+        # With no operation the canvas rests on the reference, so say how to see the current
+        # image; Split is adjusted on the canvas, so point there instead of offering a control.
         hint_ids = None
         if pinned is not None and mode == ComparisonMode.FLICKER:
             hint_ids = ("image_browser.compare.hold.hint", "image_browser.compare.hold.tooltip")
@@ -1546,17 +1528,12 @@ class ImageBrowserApp(BaseImageTab):
         self.comparison_parameter_label.setToolTip(self._comparison_parameter_text(mode, percent))
         if fades:
             self.comparison_parameter_label.setText(tr("image_browser.compare.fade.start"))
-            end_label = self.comparison_fade_end_label
-            # Reserve the widest value so the slider keeps its length while dragged.
-            end_label.setMinimumWidth(0)
-            end_label.setText(tr("image_browser.compare.fade.end", percent=100))
-            end_label.setMinimumWidth(end_label.sizeHint().width())
-            end_label.setText(tr("image_browser.compare.fade.end", percent=percent))
-            end_label.setToolTip(self._comparison_parameter_text(mode, percent))
+            self.comparison_fade_end_label.setToolTip(self._comparison_parameter_text(mode, percent))
+            self.comparison_parameter_slider.setToolTip(self._comparison_parameter_text(mode, percent))
             with QSignalBlocker(self.comparison_parameter_slider):
-                self.comparison_parameter_slider.setValue(percent)
+                self.comparison_parameter_slider.setValue(round(percent))
         else:
-            self.comparison_parameter_label.setText(self._comparison_weight_prefix(mode))
+            self.comparison_parameter_label.setText(tr("image_browser.compare.weight_prefix"))
             # Rewriting an unchanged value would discard text being typed.
             if self.comparison_weight_spin.value() != percent:
                 with QSignalBlocker(self.comparison_weight_spin):
@@ -1568,12 +1545,10 @@ class ImageBrowserApp(BaseImageTab):
                     else "image_browser.compare.difference.parameter"
                 )
             )
-        self.save_calculated_button.setToolTip(
-            tr(
-                "image_browser.compare.save.tooltip",
-                formula=self.session_manager.collection.comparison_formula(),
-            )
-        )
+
+    def _offer_calculated_save(self, offered: bool) -> None:
+        """Save data stands beside the image while it shows a calculated one."""
+        self.image_viewer.offer_data_save(self._save_calculated_image if offered else None)
 
     def _save_calculated_image(self) -> None:
         """Save the calculated comparison as a float TIFF in the browsed folder."""
@@ -1634,8 +1609,8 @@ class ImageBrowserApp(BaseImageTab):
         )
         self._refresh_folder_browser(stop_playback=False, force=True)
 
-    def _comparison_b_percentage(self, mode: ComparisonMode) -> int:
-        """Return the selected image's percentage contribution for ``mode``."""
+    def _comparison_b_percentage(self, mode: ComparisonMode) -> float:
+        """Return the current image's percentage contribution for ``mode``."""
         collection = self.session_manager.collection
         if mode == ComparisonMode.OPACITY:
             return round(collection.opacity * 100)
@@ -1643,17 +1618,20 @@ class ImageBrowserApp(BaseImageTab):
             return collection.add_b_percentage
         return collection.subtract_b_percentage
 
-    @staticmethod
-    def _comparison_parameter_text(mode: ComparisonMode, percent: int) -> str:
+    def _percent_text(self, percent: float) -> str:
+        """A percentage as the weight field writes it, so a title and the field agree: 100, 87.5."""
+        return self.comparison_weight_spin.textFromValue(percent)
+
+    def _comparison_parameter_text(self, mode: ComparisonMode, percent: float) -> str:
         if mode == ComparisonMode.OPACITY:
             return tr(
                 "image_browser.compare.opacity",
-                reference_percent=100 - percent,
-                percent=percent,
+                reference_percent=self._percent_text(100 - percent),
+                percent=self._percent_text(percent),
             )
         if mode == ComparisonMode.ADD:
-            return tr("image_browser.compare.add.label", percent=percent)
-        return tr("image_browser.compare.difference.label", percent=percent)
+            return tr("image_browser.compare.add.label", percent=self._percent_text(percent))
+        return tr("image_browser.compare.difference.label", percent=self._percent_text(percent))
 
     def _folder_row_for_path(self, path: str | None) -> int:
         if path is None:
@@ -1677,32 +1655,38 @@ class ImageBrowserApp(BaseImageTab):
                 self._apply_file_row_marker(row, pinned_path)
 
     def _apply_file_row_marker(self, row: int, pinned_path: str | None) -> None:
+        """Give a file's row its icon and tooltip: what the row is, or under the pointer what a click does."""
         item = self.folder_files_list.item(row)
         if item is None or item.data(Qt.ItemDataRole.UserRole + 1) == "dir":
             return
-        file_path = item.data(Qt.ItemDataRole.UserRole)
-        if file_path == pinned_path:
-            item.setIcon(self._pin_icon)
-            item.setToolTip(tr("image_browser.compare.reference_row.tooltip"))
-        elif row == self._pin_hover_row:
-            item.setIcon(self._pin_preview_icon)
-            item.setToolTip(tr("image_browser.compare.pin_slot.tooltip"))
-        elif pinned_path is not None and file_path == self._comparison_row_path:
-            item.setIcon(self._compare_icon)
-            item.setToolTip(tr("image_browser.compare.current_row.tooltip"))
-        else:
+        if item.data(Qt.ItemDataRole.CheckStateRole) is not None:
             self._plain_file_row(item)
-        if item.data(Qt.ItemDataRole.UserRole + 2):
-            item.setToolTip(
-                tr("image_browser.task.displayed_file", filename=item.text())
-                + "\n" + item.toolTip()
-            )
+            return
+        reference = item.data(Qt.ItemDataRole.UserRole) == pinned_path
+        displayed = bool(item.data(Qt.ItemDataRole.UserRole + 2))
+        if row == self._pin_hover_row:
+            item.setIcon(self._unpin_icon if reference else self._pin_icon)
+            item.setToolTip(tr(
+                "image_browser.compare.unpin_slot.tooltip" if reference
+                else "image_browser.compare.pin_slot.tooltip"
+            ))
+            return
+        item.setIcon(
+            self._reference_icon if reference else self._displayed_icon if displayed else self._file_icon
+        )
+        roles = [
+            tr(text_id) for text_id, held in (
+                ("image_browser.compare.reference_row.tooltip", reference),
+                ("image_browser.task.displayed_row.tooltip", displayed),
+            ) if held
+        ]
+        item.setToolTip(item.text() + ("\n" + " · ".join(roles) if roles else ""))
 
     def _plain_file_row(self, item) -> None:
-        """A row with no part in a comparison: the file's icon, or beside a checkbox the name alone."""
+        """A row as it is made: the file's icon and its name in full, or beside a checkbox the name alone."""
         if item.data(Qt.ItemDataRole.CheckStateRole) is None:
             item.setIcon(self._file_icon)
-            item.setToolTip(item.text() + "\n" + tr("image_browser.compare.file_row.pin_hint"))
+            item.setToolTip(item.text())
             return
         item.setIcon(QIcon())
         path = item.data(Qt.ItemDataRole.UserRole)
@@ -1740,12 +1724,8 @@ class ImageBrowserApp(BaseImageTab):
         mode = self.session_manager.collection.comparison_mode
         self.comparison_controls_widget.setVisible(pinned)
         for task, button in self.comparison_buttons.items():
-            active = pinned and task == mode.value
             button.setVisible(pinned)
-            button.setChecked(active)
-            label = tr(f"image_browser.compare.mode.{task}.short")
-            button.setText(label)
-            button.setToolTip(tr(f"image_browser.compare.mode.{task}.tooltip"))
+            button.setChecked(pinned and task == mode.value)
 
     def _adjust_overlay_opacity_from_canvas(self, wheel_delta: int) -> None:
         if self.session_manager.collection.comparison_mode != ComparisonMode.OPACITY:
@@ -1755,11 +1735,23 @@ class ImageBrowserApp(BaseImageTab):
             self.comparison_parameter_slider.value() + step
         )
 
-    def _on_comparison_parameter_changed(self, value: int) -> None:
+    def _on_comparison_parameter_changed(self, value: float) -> None:
         collection = self.session_manager.collection
         mode = collection.comparison_mode
         if mode == ComparisonMode.OPACITY:
             collection.set_opacity(value / 100.0)
+            current = collection.current_reference
+            if (
+                self._comparison_display_mode == ComparisonMode.OPACITY
+                and self.image_viewer.isEnabled()
+                and current is not None
+                and current.path == self._displayed_frame_path
+            ):
+                # The two images are drawn already, one over the other: only the fade between them changes.
+                # An image that playback stopped on and could not compare is not drawn, and is shown first.
+                self._stop_folder_playback(refresh_display=False)
+                self._show_fade()
+                return
         elif mode == ComparisonMode.ADD:
             collection.set_add_b_percentage(value)
         elif mode == ComparisonMode.DIFFERENCE:
@@ -1770,13 +1762,27 @@ class ImageBrowserApp(BaseImageTab):
         self._show_selected_frame = False
         self._update_display()
 
-    @staticmethod
-    def _comparison_weight_prefix(mode: ComparisonMode) -> str:
-        """Return the formula-style label showing that the weight multiplies B."""
+    def _fade_title(self, reference_name: str, current_name: str) -> str:
+        percent = self._comparison_b_percentage(ComparisonMode.OPACITY)
         return tr(
-            "image_browser.compare.weight_prefix",
-            operation=tr(f"image_browser.compare.mode.{mode}.short"),
+            "image_browser.compare.overlay_title",
+            reference=reference_name,
+            current=current_name,
+            reference_percent=self._percent_text(100 - percent),
+            percent=self._percent_text(percent),
         )
+
+    def _show_fade(self) -> None:
+        """Show the fade now set between the two images the viewer has drawn."""
+        pinned = self.session_manager.get_pinned_image()
+        current = self.session_manager.get_current_image(load_data=False)
+        self.image_viewer.set_comparison_reference_opacity(1.0 - self.session_manager.collection.opacity)
+        title = self._fade_title(pinned["filename"], current["filename"])
+        self.image_viewer.set_title(title)
+        self.filename_label.setText(
+            tr("image_browser.image.filename_source", filename=title, source=current["source"])
+        )
+        self._update_comparison_controls()
 
     def _on_split_divider_changed(self, x: float) -> None:
         reference = self.session_manager.get_pinned_image()
@@ -1791,14 +1797,6 @@ class ImageBrowserApp(BaseImageTab):
         """Keep the current folder's visible images in the shared Batch list."""
         self._stop_folder_playback()
         file_paths = self._get_folder_image_paths()
-
-        if not file_paths:
-            QMessageBox.warning(
-                self,
-                tr("image_browser.error.no_files.title"),
-                tr("image_browser.error.no_files.body"),
-            )
-            return
 
         already_added = set(self._added_folder_paths)
         for file_path in file_paths:
@@ -1869,7 +1867,7 @@ class ImageBrowserApp(BaseImageTab):
                 self.filename_label.setText(loading_message)
                 self.image_viewer.set_title(loading_message)
                 self.image_viewer.setEnabled(False)
-                self.save_calculated_button.hide()
+                self._offer_calculated_save(False)
                 return
             current_image = self.session_manager.get_current_image(
                 load_data=True, loader_callback=self._lazy_load_callback
@@ -1905,7 +1903,7 @@ class ImageBrowserApp(BaseImageTab):
         source = current_image['source']
         displayed_data = image_data
         pinned_image = self.session_manager.get_pinned_image()
-        # Without a reference there is no A or B: the title is just the file.
+        # Without a reference the title is just the file.
         if pinned_image is None:
             current_title = filename
         elif pinned_image["path"] == current_image["path"]:
@@ -1929,12 +1927,12 @@ class ImageBrowserApp(BaseImageTab):
                 )
                 if self.folder_play_timer.isActive():
                     self._stop_folder_playback(refresh_display=False)
-                    self.save_calculated_button.hide()
+                    self._offer_calculated_save(False)
                     return
                 comparison_available = False
 
         if not comparison_available:
-            self.save_calculated_button.hide()
+            self._offer_calculated_save(False)
             self.image_viewer.remove_overlay("comparison-divider")
             self.image_viewer.clear_comparison_overlay()
             self.image_viewer.clear_overlays(group="image-comparison")
@@ -1976,13 +1974,7 @@ class ImageBrowserApp(BaseImageTab):
                             "Overlay images must have matching two-dimensional shapes."
                         )
                     displayed_data = image_data
-                    title = tr(
-                        "image_browser.compare.overlay_title",
-                        reference=pinned_image["filename"],
-                        current=filename,
-                        reference_percent=100 - self._comparison_b_percentage(mode),
-                        percent=self._comparison_b_percentage(mode),
-                    )
+                    title = self._fade_title(pinned_image["filename"], filename)
                 elif mode == ComparisonMode.ADD:
                     displayed_data = compare_image_arrays(
                         pinned_image["data"],
@@ -1996,7 +1988,7 @@ class ImageBrowserApp(BaseImageTab):
                         "image_browser.compare.add_title",
                         reference=pinned_image["filename"],
                         current=filename,
-                        percent=self.session_manager.collection.add_b_percentage,
+                        percent=self._percent_text(self.session_manager.collection.add_b_percentage),
                     )
                 else:
                     weight = self.session_manager.collection.subtract_b_percentage / 100.0
@@ -2010,13 +2002,13 @@ class ImageBrowserApp(BaseImageTab):
                         "image_browser.compare.difference_title",
                         reference=pinned_image["filename"],
                         current=filename,
-                        percent=self.session_manager.collection.subtract_b_percentage,
+                        percent=self._percent_text(self.session_manager.collection.subtract_b_percentage),
                     )
             except ValueError as error:
                 self.image_viewer.remove_overlay("comparison-divider")
                 self.image_viewer.clear_comparison_overlay()
                 self.image_viewer.clear_overlays(group="image-comparison")
-                self.save_calculated_button.hide()
+                self._offer_calculated_save(False)
                 self.parent_app.show_status(
                     tr("image_browser.compare.incompatible", error=str(error))
                 )
@@ -2060,8 +2052,8 @@ class ImageBrowserApp(BaseImageTab):
         if not (comparison_available and mode == ComparisonMode.SPLIT):
             self.image_viewer.clear_overlays(group="image-comparison")
         else:
-            # Keep the divider item alive so an active mouse drag continues;
-            # A and B flank it, naming the side each image occupies.
+            # Keep the divider item alive so an active mouse drag continues. The file list's pin and
+            # eye flank it, each on its image's side and no larger than in the list; the title names the files.
             divider_x = image_data.shape[1] * self.session_manager.collection.split_fraction
             self.image_viewer.set_vertical_divider(
                 "comparison-divider",
@@ -2069,18 +2061,19 @@ class ImageBrowserApp(BaseImageTab):
                 self._on_split_divider_changed,
                 group="image-comparison",
             )
-            for overlay_id, marker_id, anchor in (
-                ("comparison-label-a", "image_browser.compare.reference_marker", (1.0, 0.0)),
-                ("comparison-label-b", "image_browser.compare.current_marker", (0.0, 0.0)),
+            for overlay_id, icon, marker_id, anchor in (
+                ("comparison-reference", self._reference_icon, "image_browser.compare.reference_marker", (1.0, 0.0)),
+                ("comparison-current", self._displayed_icon, "image_browser.compare.current_marker", (0.0, 0.0)),
             ):
-                self.image_viewer.set_text_overlay(
+                self.image_viewer.set_icon_overlay(
                     overlay_id,
                     divider_x,
                     0.0,
+                    icon,
+                    self.folder_files_list.iconSize(),
                     tr(marker_id),
                     group="image-comparison",
                     anchor=anchor,
-                    fill=VIEWER_COLORS.label_backing,
                 )
 
         self.image_viewer.set_title(title)
@@ -2503,6 +2496,7 @@ class ImageBrowserApp(BaseImageTab):
             str(listing.directory),
             listing.file_names,
             listing.subfolder_names,
+            listing.filtered_out,
             pinned_path,
         )
         if not force and listing_key == self._folder_listing_key:
@@ -2555,7 +2549,6 @@ class ImageBrowserApp(BaseImageTab):
         self._folder_dir_count = len(subfolder_strings)
         self._folder_top_count = len(retained)
         self._check_drag = None
-        folder_icon = self.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon)
         with QSignalBlocker(self.folder_files_list):
             self.folder_files_list.clear()
             self._pin_hover_row = -1
@@ -2574,7 +2567,7 @@ class ImageBrowserApp(BaseImageTab):
             if retained:
                 self.folder_files_list.item(len(retained) - 1).setData(LAST_RETAINED_ROLE, True)
             for name, subfolder_path in zip(listing.subfolder_names, subfolder_strings):
-                item = QListWidgetItem(folder_icon, name)
+                item = QListWidgetItem(self._folder_icon, name)
                 item.setData(Qt.ItemDataRole.UserRole, subfolder_path)
                 item.setData(Qt.ItemDataRole.UserRole + 1, "dir")
                 self.folder_files_list.addItem(item)
@@ -2597,10 +2590,11 @@ class ImageBrowserApp(BaseImageTab):
             self._stop_folder_playback()
         if len(self._folder_sequence_paths()) < 2:
             self._stop_folder_playback()
-        # New rows already show the plain file icon; only the A and B rows differ.
+        # New rows already show the plain file icon; only the reference's row differs.
         if pinned_reference is not None:
-            self._refresh_file_row_markers((pinned_reference.path, self._comparison_row_path))
+            self._refresh_file_row_markers((pinned_reference.path,))
         self._update_browser_controls()
+        self.add_all_folder_button.setEnabled(bool(path_strings))
         file_count = len(path_strings)
         folder_count = len(subfolder_strings)
         image_count_id = (
@@ -2613,7 +2607,16 @@ class ImageBrowserApp(BaseImageTab):
             if folder_count == 1
             else "image_browser.folder.count.folders"
         )
-        count_parts = [tr(image_count_id, count=file_count)]
+        # A filter that leaves images out is marked at its field, and the count says of how many.
+        filtered = listing.filtered_out > 0
+        count_parts = [
+            tr("image_browser.folder.count.filtered", shown=file_count, total=file_count + listing.filtered_out)
+            if filtered else tr(image_count_id, count=file_count)
+        ]
+        if bool(self.pattern_input.property("sciview_filtering")) != filtered:
+            self.pattern_input.setProperty("sciview_filtering", filtered)
+            self.pattern_input.style().unpolish(self.pattern_input)
+            self.pattern_input.style().polish(self.pattern_input)
         if folder_count:
             count_parts.append(tr(folder_count_id, count=folder_count))
         self.folder_contents_count_label.setText(" · ".join(count_parts))
@@ -2691,24 +2694,26 @@ class ImageBrowserApp(BaseImageTab):
     def _toggle_folder_playback(self):
         """Play the multi-selection, or the folder when a single file is selected."""
         paths = self._folder_sequence_paths()
-        if len(paths) < 2:
-            self.folder_play_button.setChecked(False)
-            return
-
-        if self.folder_play_button.isChecked():
-            self._show_selected_frame = True
-            current = self.session_manager.collection.current_reference
-            if current is None or current.path not in paths:
-                self._seek_folder_sequence(0, pause=False)
-            self._apply_tool_icon(self.folder_play_button, 'tool_pause.svg')
-            self.folder_play_button.setToolTip(
-                tr("image_browser.play.pause.tooltip")
-            )
-            self.folder_play_button.setAccessibleName(tr("image_browser.play.pause.tooltip"))
-            self.folder_play_timer.start(self._folder_playback_interval_ms())
-            self._update_display()
-        else:
+        # A click has already changed the button's checked state, so playback itself decides.
+        if self.folder_play_timer.isActive() or len(paths) < 2:
             self._stop_folder_playback()
+            return
+        self._show_selected_frame = True
+        current = self.session_manager.collection.current_reference
+        if current is None or current.path not in paths:
+            self._seek_folder_sequence(0, pause=False)
+        self.folder_play_timer.start(self._folder_playback_interval_ms())
+        self._show_playback_state()
+        self._update_display()
+
+    def _show_playback_state(self) -> None:
+        """Make the Play button say what playback does now: Pause while it runs, Play otherwise."""
+        playing = self.folder_play_timer.isActive()
+        action = tr("image_browser.play.pause.tooltip" if playing else "image_browser.play.tooltip")
+        self.folder_play_button.setChecked(playing)
+        self.folder_play_button.setToolTip(action)
+        self.folder_play_button.setAccessibleName(action)
+        self._apply_tool_icon(self.folder_play_button, 'tool_pause.svg' if playing else 'tool_play.svg')
 
     def _sync_folder_selection(self) -> None:
         # Beside checkboxes the checked images are the selection, and the selected row is only looked at.
@@ -2722,15 +2727,7 @@ class ImageBrowserApp(BaseImageTab):
             )
         if len(self._folder_sequence_paths()) < 2:
             self._show_selected_frame = False
-        count = len(self.session_manager.collection.selected_paths)
-        # The strip above the tabs counts the images of the figure it is for.
-        self.waterfall_button.setVisible(count > 1 and not self._keeps_selection)
-        self.waterfall_button.setText(tr("results.waterfall_selection", count=count))
         self.selection_changed.emit()
-
-    def _explore_waterfall(self):
-        self._stop_folder_playback()
-        self.parent_app.new_waterfall()
 
     # -- images selected for a Notebook figure ---------------------------------------------------
 
@@ -2773,7 +2770,6 @@ class ImageBrowserApp(BaseImageTab):
             QAbstractItemView.SelectionMode.SingleSelection if keep
             else QAbstractItemView.SelectionMode.ExtendedSelection
         )
-        self.folder_files_list.setToolTip("" if keep else tr("image_browser.compare.pin.hint"))
         self._refresh_folder_browser(force=True, stop_playback=False, selected=selected)
 
     def _check_by_mouse(self, event) -> bool:
@@ -2926,7 +2922,7 @@ class ImageBrowserApp(BaseImageTab):
         return selected if len(selected) > 1 else tuple(self._folder_browser_paths)
 
     def _update_folder_playback_controls(self) -> None:
-        if not hasattr(self, 'folder_timeline'):
+        if not hasattr(self, 'folder_frame_label'):
             return
         paths = self._folder_sequence_paths()
         current = self.session_manager.collection.current_reference
@@ -2935,13 +2931,7 @@ class ImageBrowserApp(BaseImageTab):
         self.folder_play_button.setEnabled(len(paths) > 1)
         self.folder_playback_speed_button.setEnabled(len(paths) > 1)
         self.folder_loop_button.setEnabled(len(paths) > 1)
-        show_timeline = len(paths) > 1
-        self.folder_timeline_widget.show()
-        self.folder_timeline.setVisible(show_timeline)
-        self.folder_frame_label.setVisible(show_timeline)
-        with QSignalBlocker(self.folder_timeline):
-            self.folder_timeline.setRange(0, max(0, len(paths) - 1))
-            self.folder_timeline.setValue(max(0, index))
+        self.folder_frame_label.setVisible(len(paths) > 1)
         self.folder_frame_label.setText(
             tr("image_browser.playback.position", current=index + 1, total=len(paths))
         )
@@ -2969,7 +2959,7 @@ class ImageBrowserApp(BaseImageTab):
         return max(1, round(self._folder_playback_interval_ms() - frame_elapsed_ms))
 
     def _cycle_folder_playback_speed(self) -> None:
-        """Cycle through configured image playback rates."""
+        """Move to the next playback speed, and from the fastest back to the slowest."""
         self._folder_playback_rate_index = (
             self._folder_playback_rate_index + 1
         ) % len(self._folder_playback_rates)
@@ -2978,33 +2968,25 @@ class ImageBrowserApp(BaseImageTab):
             self.folder_play_timer.setInterval(self._folder_playback_interval_ms())
 
     def _update_folder_playback_speed_button(self) -> None:
-        """Show the playback rate with its unit; clicking cycles the rates."""
+        """Show the speed in use as the button's figure, and name it."""
+        last = len(self._folder_playback_rates) - 1
+        level = round(self._folder_playback_rate_index * (len(PLAYBACK_SPEEDS) - 1) / last) if last else 1
+        name, filename = PLAYBACK_SPEEDS[level]
         button = self.folder_playback_speed_button
-        rates = [format(rate, "g") for rate in self._folder_playback_rates]
-        # Reserve the widest rate so cycling does not shift the timeline.
-        widths = []
-        for rate in rates:
-            button.setText(tr("image_browser.playback.speed.value", rate=rate))
-            widths.append(button.sizeHint().width())
-        button.setMinimumWidth(max(widths))
-        rate = rates[self._folder_playback_rate_index]
-        button.setText(tr("image_browser.playback.speed.value", rate=rate))
-        button.setToolTip(
-            tr("image_browser.playback.speed.tooltip", rate=rate, rates=" / ".join(rates))
-        )
-        button.setAccessibleName(tr("image_browser.playback.speed.accessible", rate=rate))
+        self._apply_tool_icon(button, filename)
+        speed = tr(f"image_browser.playback.speed.{name}")
+        button.setToolTip(tr("image_browser.playback.speed.tooltip", speed=speed))
+        button.setAccessibleName(speed)
 
     def _stop_folder_playback(self, *, refresh_display: bool = True):
-        """Stop folder-list playback and reset the play button."""
+        """Stop folder-list playback and return the Play button to Play."""
         was_playing = False
         if hasattr(self, 'folder_play_timer'):
             was_playing = self.folder_play_timer.isActive()
             self.folder_play_timer.stop()
-        if hasattr(self, 'folder_play_button'):
-            self.folder_play_button.setChecked(False)
-            self.folder_play_button.setToolTip(tr("image_browser.play.tooltip"))
-            self.folder_play_button.setAccessibleName(tr("image_browser.play.tooltip"))
-            self._apply_tool_icon(self.folder_play_button, 'tool_play.svg')
+        # A click that pauses has unchecked the button already, so what was playing decides too.
+        if hasattr(self, 'folder_play_button') and (was_playing or self.folder_play_button.isChecked()):
+            self._show_playback_state()
         if refresh_display and was_playing and self.session_manager.collection.pinned_path is not None:
             self._update_display()
 
@@ -3043,24 +3025,35 @@ class ImageBrowserApp(BaseImageTab):
             (
                 getattr(self, 'folder_play_button', None),
                 'tool_pause.svg' if getattr(self, 'folder_play_button', None) is not None
-                and self.folder_play_button.isChecked() else 'tool_play.svg',
+                and self.folder_play_timer.isActive() else 'tool_play.svg',
             ),
             (getattr(self, 'folder_loop_button', None), 'tool_infinite.svg'),
-            (getattr(self, 'save_calculated_button', None), 'viewer_save.svg'),
+            (getattr(self, 'folder_up_button', None), 'tool_folder_up.svg'),
+            (getattr(self, 'folder_choose_button', None), 'tool_folder_open.svg'),
             (getattr(self, 'add_all_folder_button', None), 'tool_add_all.svg'),
             (getattr(self, 'clear_collection_button', None), 'tool_delete.svg'),
+            *(
+                (button, COMPARISON_ICON_FILES[ComparisonMode(task)])
+                for task, button in getattr(self, 'comparison_buttons', {}).items()
+            ),
         ]
         for button, filename in pairs:
             if button is not None:
                 self._apply_tool_icon(button, filename)
         if getattr(self, 'folder_playback_speed_button', None) is not None:
-            # After the global style pass, which resets the button's width and font.
+            # After the global style pass, which resets the buttons' widths and fonts.
             QTimer.singleShot(0, self._update_folder_playback_speed_button)
+            QTimer.singleShot(0, self._fit_folder_panel)
         if getattr(self, 'folder_files_list', None) is not None:
+            self.filter_clear_action.setIcon(self._load_browser_icon('tool_close.svg'))
             self._load_row_icons()
-            self._refresh_file_row_markers(
-                (self.session_manager.collection.pinned_path, self._comparison_row_path)
-            )
+            pinned_path = self.session_manager.collection.pinned_path
+            for row in range(self.folder_files_list.count()):
+                item = self.folder_files_list.item(row)
+                if item.data(Qt.ItemDataRole.UserRole + 1) == "dir":
+                    item.setIcon(self._folder_icon)
+                else:
+                    self._apply_file_row_marker(row, pinned_path)
 
     def _advance_folder_playback(self):
         """Advance only after the current lazy frame is ready."""

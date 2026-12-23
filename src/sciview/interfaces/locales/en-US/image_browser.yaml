@@ -109,8 +109,11 @@ image_browser.folder.filter.label:
   text: "Filter:"
   context: "Label for the folder image-name filter."
 image_browser.folder.filter.placeholder:
-  text: "optional: saxs, *.tif, sample_*.h5"
-  context: "Example patterns that can be entered to filter the folder image list."
+  text: "saxs, *.tif, sample_*.h5"
+  context: "Example patterns shown in the empty folder filter field: a part of a name, or a pattern with wildcards."
+image_browser.folder.filter.clear:
+  text: "Clear filter"
+  context: "Tooltip and accessible name of the button inside the folder filter field that empties it."
 image_browser.folder.sort.label:
   text: "Sort:"
   context: "Label for the folder image sort-order selector."
@@ -147,34 +150,26 @@ image_browser.play.pause.tooltip:
 image_browser.play.repeat.tooltip:
   text: "Repeat playback"
   context: "Tooltip for repeating folder-image playback after reaching the end."
-image_browser.playback.speed.accessible:
-  text: "Playback speed (frames per second): {rate}"
-  context: "Accessible name stating the selected folder-image playback rate with its unit."
-  placeholders:
-    rate: "Playback rate in frames per second."
-image_browser.playback.speed.value:
-  text: "{rate} fps"
-  context: "Text of the playback speed button: the frame rate followed by its unit, frames per second."
-  placeholders:
-    rate: "Playback rate in frames per second."
+image_browser.playback.speed.slow:
+  text: "Playback speed: slow"
+  context: "Accessible name of the playback speed button, and the start of its tooltip, at the slowest of three speeds. Plain words: no frame rate."
+image_browser.playback.speed.medium:
+  text: "Playback speed: medium"
+  context: "Accessible name of the playback speed button, and the start of its tooltip, at the middle of three speeds. Plain words: no frame rate."
+image_browser.playback.speed.fast:
+  text: "Playback speed: fast"
+  context: "Accessible name of the playback speed button, and the start of its tooltip, at the fastest of three speeds. Plain words: no frame rate."
 image_browser.playback.speed.tooltip:
-  text: "Playback speed: {rate} fps (frames per second). Click to switch between {rates} fps."
-  context: "Tooltip for the playback speed button, which cycles through the available rates."
+  text: "{speed}. Click for the next speed."
+  context: "Tooltip of the playback speed button; each click moves to the next of three speeds."
   placeholders:
-    rate: "Playback rate in frames per second."
-    rates: "All available playback rates in frames per second, separated by slashes."
+    speed: "The speed in use, as the button's accessible name states it."
 image_browser.batch.add_all.tooltip:
   text: "Add all images in this list to Batch"
   context: "Tooltip for adding the visible folder images to the shared Batch list."
 image_browser.batch.clear.tooltip:
-  text: "Remove previously added images from Batch. Files stay on disk."
+  text: "Remove the added images from Batch"
   context: "Tooltip for clearing folder images kept in the shared Batch list."
-image_browser.error.no_files.title:
-  text: "No Files Found"
-  context: "Title of the warning shown when the current folder has no supported images."
-image_browser.error.no_files.body:
-  text: "No supported image files found in this folder"
-  context: "Warning message shown when the current folder has no supported images."
 image_browser.batch.kept_images:
   text: "Kept {count} images in Batch"
   context: "Status message after adding the current folder images to Batch."
@@ -233,6 +228,12 @@ image_browser.folder.count.images:
   context: "Folder contents count when zero or multiple images are present."
   placeholders:
     count: "Number of images in the folder."
+image_browser.folder.count.filtered:
+  text: "{shown} of {total} images"
+  context: "Folder contents count while the name filter leaves some of the folder's images out."
+  placeholders:
+    shown: "Number of images the filter lets through."
+    total: "Number of images in the folder."
 image_browser.folder.count.one_folder:
   text: "{count} folder"
   context: "Folder contents count when exactly one subfolder is present."
@@ -248,117 +249,79 @@ image_browser.folder.status.selected_file:
   context: "Status message shown after selecting an image from the folder list."
   placeholders:
     filename: "Name of the selected image file."
-image_browser.compare.pin:
-  text: "Pin reference"
-  context: "Action that keeps the current browser image as comparison image A."
-image_browser.compare.pin.tooltip:
-  text: "Keep the current image as reference A while browsing."
-  context: "Tooltip for pinning the current browser image as a comparison reference."
-image_browser.compare.unpin:
-  text: "Unpin A"
-  context: "Action that removes the currently pinned comparison reference."
-image_browser.compare.pinned.tooltip:
-  text: "Reference A: {filename}"
-  context: "Tooltip identifying the image pinned as comparison reference A."
-  placeholders:
-    filename: "Name of the pinned reference image."
 image_browser.compare.hold.hint:
-  text: "To see B, press and hold a file"
-  context: "Compact hint shown beside the comparison modes while reference A rests on the canvas and no operation is active. Lead with B so a shortened hint still names it; the tooltip also mentions Space."
+  text: "Hold a file to see it"
+  context: "Hint beside the comparison buttons while the canvas rests on the pinned reference image."
 image_browser.compare.hold.tooltip:
-  text: "The canvas rests on reference A, the pinned image. Press and hold the mouse on a file, or hold Space in the list, to show that file (B); release to return to A. The file stays current for A | B, A → B, A + B, or A − B. Click an active operation again to turn it off."
-  context: "Tooltip explaining hold-to-flicker in the file list and how to leave comparison operations."
+  text: "Press and hold a file, or hold Space in the list, to show it. Release to return to the reference."
+  context: "Tooltip of the hold-to-see hint: how to look at another image while a reference is pinned."
 image_browser.compare.split.hint:
   text: "Drag the divider on the image"
   context: "Compact hint shown beside the comparison modes while the split view is active."
 image_browser.compare.mode.opacity:
-  text: "Fade from A to B"
-  context: "Accessible name for fading from pinned image A to the current image B."
-image_browser.compare.mode.opacity.short:
-  text: "A → B"
-  context: "Compact label for fading from pinned image A to the current image B."
+  text: "Fade from the reference to the current image"
+  context: "Accessible name of the icon button for the comparison that shows the pinned reference over the current image with adjustable transparency."
 image_browser.compare.mode.opacity.tooltip:
-  text: "Fade: show reference A (pinned) over B (the current file) with adjustable transparency; the A and B shares add to 100%. Color, Scale, Max and Min then apply to this view only. The view itself is display only; Save writes the weighted sum of A and B as a calculated image. Shift-scroll over the image to adjust."
-  context: "Tooltip explaining the A-to-B fade: a display overlay with its own display settings, whose weighted sum can be saved as calculated data, and the canvas interaction. Use the toolbar captions for Color, Scale, Max and Min."
+  text: "Fade between the reference and the current image. Shift-scroll over the image to adjust."
+  context: "Tooltip of the icon button for the comparison that shows the pinned reference over the current image with adjustable transparency; it begins with the comparison's name."
 image_browser.compare.mode.add:
-  text: "Add B to A"
-  context: "Accessible name for adding a weighted current image B to pinned image A."
-image_browser.compare.mode.add.short:
-  text: "A + B"
-  context: "Compact label for pixel-wise addition of pinned image A and current image B."
+  text: "Add the current image to the reference"
+  context: "Accessible name of the icon button for the calculation that adds the weighted current image to the pinned reference."
 image_browser.compare.mode.add.tooltip:
-  text: "Add: show A + B × weight, pixel by pixel, where A is the pinned reference and B the current file. A calculated image that can be saved. Images must have matching pixel coordinates; no registration or resampling is applied."
-  context: "Tooltip explaining the weighted pixel-wise sum, that it is calculated data, and the coordinate assumption."
+  text: "Add: reference + current image × weight, pixel by pixel."
+  context: "Tooltip of the icon button for the calculation that adds the weighted current image to the pinned reference; it begins with the calculation's name."
 image_browser.compare.mode.split:
-  text: "Split view of A and B"
-  context: "Accessible name for the draggable split comparison control."
-image_browser.compare.mode.split.short:
-  text: "A | B"
-  context: "Compact label for the split comparison: pinned image A left of a draggable divider, current image B right."
+  text: "Split view of the reference and the current image"
+  context: "Accessible name of the icon button for the comparison that shows the pinned reference left of a movable divider and the current image right of it."
 image_browser.compare.mode.split.tooltip:
-  text: "Split view: reference A (pinned) left of the divider, B (the current file) right. Drag the divider on the image. Display only."
-  context: "Tooltip for the draggable split comparison control."
+  text: "Split view: reference left of the divider, current image right. Drag the divider on the image."
+  context: "Tooltip of the icon button for the comparison that shows the pinned reference left of a movable divider and the current image right of it; it begins with the comparison's name."
 image_browser.compare.mode.difference:
-  text: "Subtract B from A"
-  context: "Accessible name for the pixel-wise reference-minus-current difference control."
-image_browser.compare.mode.difference.short:
-  text: "A − B"
-  context: "Compact text label for the pixel-wise reference-minus-current difference control."
+  text: "Subtract the current image from the reference"
+  context: "Accessible name of the icon button for the calculation that subtracts the weighted current image from the pinned reference."
 image_browser.compare.mode.difference.tooltip:
-  text: "Subtract: show A − B × weight, pixel by pixel, where A is the pinned reference and B the current file. A calculated image that can be saved. Auto chooses a diverging colormap with limits centered on zero. No registration or resampling is applied."
-  context: "Tooltip stating the subtraction direction, that it is calculated data, automatic display, and coordinate assumptions."
+  text: "Subtract: reference − current image × weight, pixel by pixel."
+  context: "Tooltip of the icon button for the calculation that subtracts the weighted current image from the pinned reference; it begins with the calculation's name."
 image_browser.compare.parameter:
-  text: "Share of B in the fade, percent"
-  context: "Accessible name for the A-to-B fade slider."
+  text: "Share of the current image in the fade, percent"
+  context: "Accessible name of the fade slider."
 image_browser.compare.opacity:
-  text: "A {reference_percent}% · B {percent}%"
-  context: "Tooltip on the fade slider labels giving the shares of pinned image A and current image B."
+  text: "Reference {reference_percent}% · Current {percent}%"
+  context: "Tooltip on the fade slider and its end labels giving the shares of the pinned reference and the current image."
   placeholders:
-    reference_percent: "Percentage of the pinned image A in the blend."
-    percent: "Percentage of the current image B in the blend; the two add to 100."
+    reference_percent: "Percentage of the pinned reference in the blend."
+    percent: "Percentage of the current image in the blend; the two add to 100."
 image_browser.compare.fade.start:
-  text: "A"
-  context: "Label at the left end of the fade slider, where only pinned image A is shown."
+  text: "Reference"
+  context: "Label at the left end of the fade slider, where only the pinned reference is shown."
 image_browser.compare.fade.end:
-  text: "B {percent}%"
-  context: "Label at the right end of the fade slider with the current share of image B."
-  placeholders:
-    percent: "Share of the current image B in the fade, from 0 to 100."
+  text: "Current"
+  context: "Label at the right end of the fade slider, where only the current image is shown."
 image_browser.compare.add.label:
-  text: "B added to A: {percent}%"
-  context: "Tooltip stating the current image's contribution percentage in the pixel-wise sum."
+  text: "Current image added to the reference: {percent}%"
+  context: "Tooltip stating the current image's weight in the pixel-wise sum."
   placeholders:
-    percent: "Percentage of selected image B added to pinned image A."
+    percent: "Weight of the current image as a percentage."
 image_browser.compare.add.parameter:
-  text: "Weight of B in the sum, percent"
-  context: "Accessible name for the numeric field controlling the current image's contribution to the sum."
+  text: "Weight of the current image in the sum, percent"
+  context: "Accessible name of the weight field while images are added."
 image_browser.compare.difference.label:
-  text: "B subtracted from A: {percent}%"
-  context: "Tooltip stating the percentage of the current image subtracted from the pinned image."
+  text: "Current image subtracted from the reference: {percent}%"
+  context: "Tooltip stating the current image's weight in the pixel-wise difference."
   placeholders:
-    percent: "Percentage of selected image B subtracted from pinned image A."
+    percent: "Weight of the current image as a percentage."
 image_browser.compare.difference.parameter:
-  text: "Weight of B in the difference, percent"
-  context: "Accessible name for the numeric field controlling how much of the current image is subtracted."
+  text: "Weight of the current image in the difference, percent"
+  context: "Accessible name of the weight field while images are subtracted."
 image_browser.compare.weight_prefix:
-  text: "{operation} ×"
-  context: "Formula-style label before the weight field, such as A − B ×, showing that the weight multiplies image B."
-  placeholders:
-    operation: "Compact operation label, A + B or A − B."
+  text: "Current ×"
+  context: "Label before the weight field of Add and Subtract: the weight multiplies the current image."
 image_browser.compare.weight_suffix:
   text: "%"
   context: "Unit suffix inside the numeric weight field, written like the other percentages in this row."
 image_browser.compare.weight.tooltip:
-  text: "Weight applied to B, 0 to 100%. Type a value, use the arrows, or scroll over the field."
-  context: "Tooltip for the numeric weight field used by A + B and A − B."
-image_browser.compare.save.accessible:
-  text: "Save calculated image"
-  context: "Accessible name for the button that saves the calculated comparison image."
-image_browser.compare.save.tooltip:
-  text: "Save calculated image ({formula}) as TIFF…"
-  context: "Tooltip for saving the calculated comparison image; the formula shows what is saved."
-  placeholders:
-    formula: "Plain-text formula of the calculation, e.g. A - B*0.80."
+  text: "Weight of the current image"
+  context: "Tooltip of the numeric weight field of Add and Subtract."
 image_browser.compare.save.title:
   text: "Save Calculated Image"
   context: "Title of the save dialog and error messages for calculated comparison images."
@@ -379,91 +342,71 @@ image_browser.compare.pin_failed:
   text: "Could not load the selected image to pin it."
   context: "Status message shown when the selected image cannot be loaded as a reference."
 image_browser.compare.incompatible:
-  text: "Cannot compare images: {error}. Showing image B."
-  context: "Status message explaining why images cannot be compared and that image B remains displayed."
+  text: "Cannot compare images: {error}. Showing the current image."
+  context: "Status message when the pinned reference and the current image cannot be combined."
   placeholders:
-    error: "Reason the reference and current images cannot be compared."
+    error: "Reason the images cannot be compared."
 image_browser.compare.reference_row.tooltip:
-  text: "Reference A (pinned). Click its icon to unpin."
-  context: "Tooltip for the pinned file row and its pinning gestures."
-image_browser.compare.current_row.tooltip:
-  text: "Image B: the current file, compared with reference A."
-  context: "Tooltip for the current file row while a reference is pinned."
+  text: "Reference"
+  context: "Tooltip line on the list row of the image pinned as the comparison reference."
 image_browser.compare.pin_slot.tooltip:
-  text: "Click to pin this image as reference A."
-  context: "Tooltip while the pointer is over a file row's leading icon, which pins that image."
-image_browser.compare.file_row.pin_hint:
-  text: "Click the icon to pin this image as reference A."
-  context: "Second line of a plain file row's tooltip, under the file name, saying how to pin that image."
-image_browser.compare.pin.hint:
-  text: "Ctrl/Shift-click or drag to select images. Click a file's icon to pin it as reference A, or to unpin it. While A is pinned, the current file is B; hold a file to show it."
-  context: "File-list guidance for selecting a playback sequence and pinning a comparison reference."
-image_browser.compare.reference_short:
-  text: "Pinned"
-  context: "Short label identifying the pinned image in comparison settings and colorbar."
-image_browser.compare.current_short:
-  text: "Selected"
-  context: "Short label identifying the selected image in comparison settings and colorbar."
-image_browser.compare.opacity.tooltip:
-  text: "Drag from A (B 0%) to B (B 100%). Shift-scroll over the image for direct adjustment."
-  context: "Tooltip for the A-to-B fade controls."
+  text: "Pin as reference"
+  context: "Tooltip while the pointer is on a file row's icon: a click pins that image as the comparison reference."
+image_browser.compare.unpin_slot.tooltip:
+  text: "Unpin the reference"
+  context: "Tooltip while the pointer is on the pinned reference row's icon: a click unpins it."
 image_browser.compare.invalid_display:
   text: "Cannot apply display setting: {error}"
   context: "Status message shown when a comparison color setting is rejected."
   placeholders:
     error: "Reason the display setting was rejected."
 image_browser.compare.reference_marker:
-  text: "A"
-  context: "In-image marker on the pinned reference's side of the split view; matches the A in the mode buttons."
+  text: "Reference"
+  context: "Tooltip of the pin icon on the image at the left of the split-view divider, the side of the pinned reference."
 image_browser.compare.current_marker:
-  text: "B"
-  context: "In-image marker on the current image's side of the split view; matches the B in the mode buttons."
+  text: "Current"
+  context: "Tooltip of the eye icon on the image at the right of the split-view divider, the side of the current image."
 image_browser.compare.reference_label:
-  text: "A (pinned): {filename}"
-  context: "Viewer title while the canvas rests on the pinned reference image."
+  text: "Reference: {filename}"
+  context: "Image title while the pinned reference is displayed."
   placeholders:
-    filename: "Name of the pinned image."
+    filename: "File name of the pinned reference image."
 image_browser.compare.current_label:
-  text: "B: {filename}"
-  context: "Viewer title while a reference is pinned and the canvas shows the current file, image B."
+  text: "Current: {filename}"
+  context: "Image title while another image is displayed and a reference is pinned."
   placeholders:
-    filename: "Name of the current image."
+    filename: "File name of the displayed image."
 image_browser.compare.split_title:
-  text: "A: {reference}\nB: {current}"
-  context: "Viewer title identifying both sides of the split comparison."
+  text: "Reference: {reference}\nCurrent: {current}"
+  context: "Two-line image title of the split view."
   placeholders:
-    reference: "Name of the pinned image."
-    current: "Name of the current image."
+    reference: "File name of the pinned reference image."
+    current: "File name of the current image."
 image_browser.compare.overlay_title:
-  text: "A: {reference} · {reference_percent}%\nB: {current} · {percent}%"
-  context: "Two-row viewer title for the fade: pinned image A and its share, then current image B and its share."
+  text: "Reference: {reference} · {reference_percent}%\nCurrent: {current} · {percent}%"
+  context: "Two-line image title of the fade, with each image's share."
   placeholders:
-    reference: "Name of the pinned image."
-    current: "Name of the current image."
-    reference_percent: "Percentage of the pinned image A in the blend."
-    percent: "Percentage of the current image B in the blend; the two add to 100."
+    reference: "File name of the pinned reference image."
+    current: "File name of the current image."
+    reference_percent: "Share of the pinned reference in the fade."
+    percent: "Share of the current image in the fade."
 image_browser.compare.difference_title:
-  text: "A: {reference}\n− B: {current} × {percent}%"
-  context: "Two-row viewer title for the signed difference: pinned image A minus the weighted current image B."
+  text: "Reference: {reference}\n− Current: {current} × {percent}%"
+  context: "Two-line image title of the pixel-wise difference, written as the calculation."
   placeholders:
-    reference: "Name of the pinned image."
-    current: "Name of the current image."
-    percent: "Weight applied to the current image B, as a percentage from 0 to 100; matches the weight field."
+    reference: "File name of the pinned reference image."
+    current: "File name of the current image."
+    percent: "Weight of the current image as a percentage."
 image_browser.compare.add_title:
-  text: "A: {reference}\n+ B: {current} × {percent}%"
-  context: "Two-row viewer title for the weighted sum: pinned image A, then the current image B and its weight."
+  text: "Reference: {reference}\n+ Current: {current} × {percent}%"
+  context: "Two-line image title of the pixel-wise sum, written as the calculation."
   placeholders:
-    reference: "Name of the pinned image."
-    current: "Name of the current image."
-    percent: "Weight applied to the current image B, as a percentage from 0 to 100; matches the weight field."
-image_browser.task.displayed_file:
-  text: "Displayed frame: {filename}"
-  context: "File-list tooltip identifying the bold frame with a play marker, distinct from the multi-selection."
-  placeholders:
-    filename: "Filename contributing the current displayed frame."
-image_browser.playback.timeline:
-  text: "Image timeline"
-  context: "Slider for seeking within the ordered selection or folder; seeking pauses playback."
+    reference: "File name of the pinned reference image."
+    current: "File name of the current image."
+    percent: "Weight of the current image as a percentage."
+image_browser.task.displayed_row.tooltip:
+  text: "Displayed"
+  context: "Tooltip line on the list row of the image that the canvas shows."
 image_browser.playback.position:
   text: "{current} / {total}"
   context: "One-based frame position in the active selection or folder sequence; zero means no active frame."

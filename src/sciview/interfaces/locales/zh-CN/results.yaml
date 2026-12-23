@@ -1,11 +1,6 @@
 results.waterfall:
   text: "瀑布图"
-  context: "Browser action that processes selected raw images with current Reduction settings."
-results.waterfall_selection:
-  text: "瀑布图 · 已选 {count} 张"
-  context: "Visible browser action, including the number of selected source images."
-  placeholders:
-    count: "Number of selected images."
+  context: "Name of a Waterfall figure while it is set up from the selected raw images."
 results.update_changed:
   text: "更新 · 设置已更改"
   context: "Update action after editing processing settings; existing results remain unchanged."
